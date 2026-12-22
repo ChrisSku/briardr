@@ -5,6 +5,12 @@ Notable changes to Briardr, newest first. Each version's section becomes its
 [Semantic Versioning](https://semver.org); before 1.0, a minor version can change setup or behavior, so
 read its notes before upgrading.
 
+## 0.3.34
+
+- **Dependencies with known advisories are updated.** In the server, serde_json 1.0.157 (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659) and url 2.5.9 (RUSTSEC-2026-0592); in the web client, DOMPurify 3.5.0
+  (GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q), which Mermaid diagrams use. Nothing to change in your setup. ([#87](https://github.com/ChrisSku/briardr/pull/87))
+
 ## 0.3.33
 
 - **`briardr configure` changes only the settings it's given, and refuses a config.json it can't read.**
