@@ -175,6 +175,10 @@ impl Paths {
     pub fn state(&self) -> PathBuf {
         self.root.join("state")
     }
+    /// The images programs show in herdr-core's terminals.
+    pub fn terminal_images(&self) -> PathBuf {
+        self.state().join("terminal-images")
+    }
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }

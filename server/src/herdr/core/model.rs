@@ -115,13 +115,17 @@ fn agent_state(t: &Value) -> AgentState {
     }
 }
 
+/// Whether a terminal runs an agent: a program that reports its status.
+pub fn is_agent(t: &Value) -> bool {
+    t.get("reported").and_then(Value::as_bool) == Some(true)
+        || t.get("status").is_some_and(Value::is_object)
+}
+
 fn stream(t: &Value, workspace: &str, project: &str, prev: Option<&Stream>, now: u64) -> Stream {
     let address = text(t, "address").unwrap_or("");
     let foreground = t.get("foreground").filter(|f| f.is_object());
     let program = foreground.and_then(|f| text(f, "name"));
-    let agent = t.get("reported").and_then(Value::as_bool) == Some(true)
-        || t.get("status").is_some_and(Value::is_object);
-    let (kind, tool) = if agent {
+    let (kind, tool) = if is_agent(t) {
         let tool = tool_of(t).unwrap_or_else(|| classify_process(program).1);
         (StreamKind::Agent, tool)
     } else {

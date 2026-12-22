@@ -688,6 +688,7 @@ export type TermMessage =
   | { "t": "hello", conn: string, mode: StreamMode, protocol: number, raw: boolean }
   | { "t": "live", mode: StreamMode, width: number, height: number }
   | { "t": "modes", mouse: boolean }
+  | { "t": "images", images: Array<TerminalImage> }
   | { "t": "warning", code: string }
   | { "t": "closed", category: CloseCategory, reason: string }
   | { "t": "input_ok", id?: number }
@@ -705,6 +706,19 @@ export type TermRequest =
   | { "t": "mouse", id?: number | null, action: MouseAction, button: MouseButton, column: number, row: number, modifiers: number }
   | { "t": "input" } & InputRequest
   | { "t": "reply", data: string };
+
+/**
+ * One image a terminal can show: placeholder cells name it by `id`, and it fills `cols`×`rows` of them.
+ */
+export type TerminalImage = {
+  id: number;
+  cols: number;
+  rows: number;
+  /**
+   * Names its bytes (`GET /api/streams/:id/images/:version`): a program may use an id again.
+   */
+  version: string;
+};
 
 /**
  * `POST /api/notifications/test`: the test alert's delivery, when there was a subscription to send to.

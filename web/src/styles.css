@@ -712,6 +712,8 @@ input[type='checkbox'][role='switch']:checked::after { transform: translateX(18p
 .term-shift { flex: none; will-change: transform; }
 .term-screen .xterm { padding: 0; }
 .term-screen .xterm-viewport { overflow: hidden !important; background: transparent !important; }
+/* Images over their cells (web/src/terminal/images.ts), in Peek too. */
+.xterm-screen .term-images { position: absolute; top: 0; left: 0; z-index: 3; pointer-events: none; }
 /* Keep the hidden input at the top so iOS never pans the page to reveal it. */
 .term-screen .xterm-helper-textarea { top: 0 !important; left: 0 !important; }
 .stale-tag { position: absolute; top: 8px; right: 10px; background: var(--state-attention-bg); color: var(--state-attention); font-size: 0.75rem; font-weight: 700; padding: 3px 8px; border-radius: 6px; }

@@ -3,7 +3,8 @@
 // machines' (`rohan/t7`), and the Herdr app's layout documents, one per machine, are read again
 // whenever one changes, and all of them after missed events. The model is rebuilt from both after
 // each change and published only when it differs. A lost or refused connection retries with backoff.
-use std::collections::{BTreeMap, BTreeSet};
+// Agents' terminals are also followed while no device shows them, for their images (`images.rs`).
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,11 +15,14 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use super::conn::{socket_path, Chunk, CoreConn};
-use super::model::normalize;
+use super::images::{Images, TerminalImages};
+use super::model::{is_agent, normalize};
+use super::stream::CoreSession;
 use crate::diag::Diagnostics;
 use crate::herdr::model::Model;
 use crate::herdr::rpc::{HerdrError, HerdrStatus};
 use crate::herdr::state::{transitions, HerdrEvent, HerdrHealth, HerdrReader};
+use crate::herdr::stream::{SessionEvent, StreamMode};
 
 const MIN_RETRY: Duration = Duration::from_millis(500);
 const MAX_RETRY: Duration = Duration::from_secs(15);
@@ -88,12 +92,24 @@ struct Inner {
     model: Option<Model>,
     health: HerdrHealth,
     task: Option<JoinHandle<()>>,
+    /// Follows an agent's terminal for its images, by address.
+    followers: HashMap<String, Follower>,
+}
+
+/// A task that ends with it.
+struct Follower(JoinHandle<()>);
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 struct Shared {
     inner: Mutex<Inner>,
     diag: Arc<Diagnostics>,
     events: broadcast::Sender<HerdrEvent>,
+    images: Arc<Images>,
 }
 
 /// Cheap to clone. Clones share one state.
@@ -107,6 +123,7 @@ impl CoreState {
         target: CoreTarget,
         diag: Arc<Diagnostics>,
         events: broadcast::Sender<HerdrEvent>,
+        images: Arc<Images>,
     ) -> Self {
         CoreState {
             shared: Arc::new(Shared {
@@ -125,9 +142,11 @@ impl CoreState {
                         last_ok_at: None,
                     },
                     task: None,
+                    followers: HashMap::new(),
                 }),
                 diag,
                 events,
+                images,
             }),
         }
     }
@@ -150,6 +169,7 @@ impl CoreState {
             task.abort();
         }
         i.conn = None;
+        i.followers.clear();
     }
 
     pub async fn retarget(&self, target: CoreTarget) {
@@ -206,6 +226,48 @@ impl CoreState {
             .iter()
             .find(|t| t.get("address").and_then(Value::as_str) == Some(address))
             .cloned()
+    }
+
+    /// The images programs show in a terminal.
+    pub fn images(&self, address: &str) -> TerminalImages {
+        let created = self.terminal(address).map_or(0, |t| created_ms(&t));
+        self.shared.images.of(address, created)
+    }
+
+    /// Follows each live agent's terminal, and forgets the terminals that ended, with their images. Only
+    /// while connected: the records are the core's then.
+    fn follow_agents(&self) {
+        let mut i = self.lock();
+        if i.conn.is_none() {
+            return;
+        }
+        let Inner {
+            terminals,
+            followers,
+            target,
+            ..
+        } = &mut *i;
+        let live: Vec<(&str, &Value)> = terminals
+            .iter()
+            .filter(|t| t.get("state").and_then(Value::as_str) == Some("live"))
+            .filter_map(|t| Some((t.get("address")?.as_str()?, t)))
+            .collect();
+        self.shared
+            .images
+            .retain(live.iter().map(|(a, t)| (*a, created_ms(t))));
+        let agents: HashSet<&str> = live
+            .iter()
+            .filter(|(_, t)| is_agent(t))
+            .map(|(a, _)| *a)
+            .collect();
+        followers.retain(|a, _| agents.contains(a.as_str()));
+        for (address, t) in live {
+            if agents.contains(address) && !followers.contains_key(address) {
+                let images = self.shared.images.of(address, created_ms(t));
+                let task = tokio::spawn(follow(target.clone(), address.to_string(), images));
+                followers.insert(address.to_string(), Follower(task));
+            }
+        }
     }
 
     /// Changes `machine`'s layout document with `change` and writes it over the version it read, so
@@ -361,7 +423,11 @@ impl CoreState {
                 self.rebuild();
             }
         }
-        self.lock().conn = None;
+        {
+            let mut i = self.lock();
+            i.conn = None;
+            i.followers.clear();
+        }
         self.patch_health(|h| {
             h.ok = false;
             h.problem = Some("unreachable".to_string());
@@ -371,6 +437,7 @@ impl CoreState {
 
     /// Publishes the model when it changed.
     fn rebuild(&self) {
+        self.follow_agents();
         let (transitions, model) = {
             let mut i = self.lock();
             let mut next = normalize(
@@ -438,6 +505,26 @@ impl HerdrReader for CoreState {
 
     fn events(&self) -> broadcast::Receiver<HerdrEvent> {
         self.shared.events.subscribe()
+    }
+}
+
+fn created_ms(t: &Value) -> u64 {
+    t.get("created_ms").and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Watches a terminal, and only for the images its program sends: the stream keeps those itself.
+async fn follow(target: CoreTarget, address: String, images: TerminalImages) {
+    loop {
+        let (session, mut events) =
+            CoreSession::start(&target, &address, StreamMode::Observe, None, images.clone());
+        while let Some(event) = events.recv().await {
+            match event {
+                SessionEvent::Frame(f) => session.credit(f.credit),
+                SessionEvent::Closed { .. } => break,
+                _ => {}
+            }
+        }
+        sleep(MAX_RETRY).await;
     }
 }
 

@@ -5,6 +5,7 @@ use std::sync::{Arc, RwLock};
 
 use tokio::sync::broadcast;
 
+use super::core::images::Images;
 use super::core::state::{core_status, CoreState, CoreTarget};
 use super::model::Model;
 use super::rpc::{herdr_status, HerdrError, HerdrStatus, HerdrTarget};
@@ -45,10 +46,15 @@ pub enum Backend {
 }
 
 impl Backend {
-    fn new(target: Target, diag: Arc<Diagnostics>, events: broadcast::Sender<HerdrEvent>) -> Self {
+    fn new(
+        target: Target,
+        diag: Arc<Diagnostics>,
+        events: broadcast::Sender<HerdrEvent>,
+        images: Arc<Images>,
+    ) -> Self {
         match target {
             Target::Tui(t) => Backend::Tui(HerdrState::new(t, diag, events)),
-            Target::Core(t) => Backend::Core(CoreState::new(t, diag, events)),
+            Target::Core(t) => Backend::Core(CoreState::new(t, diag, events, images)),
         }
     }
 
@@ -78,6 +84,7 @@ struct Shared {
     backend: RwLock<Backend>,
     events: broadcast::Sender<HerdrEvent>,
     diag: Arc<Diagnostics>,
+    images: Arc<Images>,
 }
 
 /// Cheap to clone; clones share the backend.
@@ -87,14 +94,17 @@ pub struct Herdr {
 }
 
 impl Herdr {
-    pub fn new(target: Target, diag: Arc<Diagnostics>) -> Self {
+    /// `images` keeps what programs show in herdr-core's terminals.
+    pub fn new(target: Target, diag: Arc<Diagnostics>, images: Images) -> Self {
+        let images = Arc::new(images);
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
-        let backend = Backend::new(target, diag.clone(), events.clone());
+        let backend = Backend::new(target, diag.clone(), events.clone(), images.clone());
         Herdr {
             shared: Arc::new(Shared {
                 backend: RwLock::new(backend),
                 events,
                 diag,
+                images,
             }),
         }
     }
@@ -122,7 +132,12 @@ impl Herdr {
             (Backend::Core(c), Target::Core(t)) => return c.retarget(t).await,
             (old, target) => {
                 old.stop();
-                Backend::new(target, self.shared.diag.clone(), self.shared.events.clone())
+                Backend::new(
+                    target,
+                    self.shared.diag.clone(),
+                    self.shared.events.clone(),
+                    self.shared.images.clone(),
+                )
             }
         };
         *self

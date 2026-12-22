@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
 use super::conn::{Channel, ChannelSender, Chunk, CoreConn, AUTOMATIC_INPUT, DATA, FOCUS, RESIZE};
+use super::images::{Reader, TerminalImages};
 use super::keys;
 use super::state::CoreTarget;
 use super::vt::{Modes, Vt};
@@ -43,6 +44,8 @@ struct Core {
     events: mpsc::UnboundedSender<SessionEvent>,
     link: Mutex<Option<Link>>,
     vt: Mutex<Vt>,
+    /// Keeps the images the program sends.
+    images: TerminalImages,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -84,6 +87,7 @@ impl CoreSession {
         terminal: &str,
         mode: StreamMode,
         size: Option<(i64, i64)>,
+        images: TerminalImages,
     ) -> (Self, mpsc::UnboundedReceiver<SessionEvent>) {
         let (events, rx) = mpsc::unbounded_channel();
         let (stop, stop_rx) = oneshot::channel();
@@ -92,6 +96,7 @@ impl CoreSession {
             events,
             link: Mutex::new(None),
             vt: Mutex::new(Vt::default()),
+            images,
         });
         tokio::spawn(drive(
             target.clone(),
@@ -287,6 +292,7 @@ async fn next_on(ch: &mut Option<Channel>) -> Chunk {
 async fn pump(mut channel: Channel, mut sizes: Option<Channel>, core: &Core, mut size: (u16, u16)) {
     let mut seq = 0u64;
     let mut lines: Vec<u8> = Vec::new();
+    let mut graphics = Reader::default();
     loop {
         let chunk = tokio::select! {
             chunk = channel.recv() => chunk,
@@ -331,13 +337,18 @@ async fn pump(mut channel: Channel, mut sizes: Option<Channel>, core: &Core, mut
         match chunk {
             Chunk::Resize(cols, rows) => size = (cols, rows),
             Chunk::Data(raw) => {
-                let (shown, mouse) = {
+                let (shown, mouse, commands) = {
                     let mut vt = lock(&core.vt);
                     let before = vt.modes.wants_mouse();
                     let shown = vt.feed(&raw);
                     let after = vt.modes.wants_mouse();
-                    (shown, (after != before).then_some(after))
+                    let mouse = (after != before).then_some(after);
+                    (shown, mouse, vt.take_graphics())
                 };
+                // Kept before the cells that show them reach the viewer.
+                for command in &commands {
+                    core.images.read(&mut graphics, command);
+                }
                 let first = seq == 0;
                 if shown.is_empty() && !first {
                     channel.credit(raw.len()); // nothing for the viewer to write out
@@ -391,10 +402,15 @@ fn close_category(reason: &str) -> CloseCategory {
 mod tests {
     use super::*;
     use crate::herdr::core::conn::{encode, CLOSE, CREDIT};
+    use crate::herdr::core::images::Images;
     use crate::scratch::{Scratch, WAIT};
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixListener;
+
+    fn images(dir: &Scratch) -> TerminalImages {
+        Arc::new(Images::open(dir.join("images"))).of("t4", 1)
+    }
 
     async fn next(rx: &mut mpsc::UnboundedReceiver<SessionEvent>) -> SessionEvent {
         tokio::time::timeout(WAIT, rx.recv())
@@ -484,7 +500,8 @@ mod tests {
     async fn observe_streams_paint_and_output_at_the_terminal_size() {
         let dir = Scratch::new("cstream");
         let mut fake = fake_core(&dir);
-        let (_session, mut rx) = CoreSession::start(&fake.target, "t4", StreamMode::Observe, None);
+        let (_session, mut rx) =
+            CoreSession::start(&fake.target, "t4", StreamMode::Observe, None, images(&dir));
         let (method, params) = recv(&mut fake.calls).await;
         assert_eq!(
             method, "terminal.attach",
@@ -531,8 +548,13 @@ mod tests {
     async fn control_types_replies_and_resizes_for_the_programs_modes() {
         let dir = Scratch::new("cstream-ctl");
         let mut fake = fake_core(&dir);
-        let (session, mut rx) =
-            CoreSession::start(&fake.target, "t4", StreamMode::Control, Some((70, 20)));
+        let (session, mut rx) = CoreSession::start(
+            &fake.target,
+            "t4",
+            StreamMode::Control,
+            Some((70, 20)),
+            images(&dir),
+        );
         assert_eq!(recv(&mut fake.calls).await.0, "events.subscribe");
         let (method, params) = recv(&mut fake.calls).await;
         assert_eq!(method, "terminal.attach");
@@ -624,7 +646,8 @@ mod tests {
             socket: dir.join("none.sock"),
             timeout: Duration::from_secs(5),
         };
-        let (_session, mut rx) = CoreSession::start(&target, "t1", StreamMode::Observe, None);
+        let (_session, mut rx) =
+            CoreSession::start(&target, "t1", StreamMode::Observe, None, images(&dir));
         let SessionEvent::Closed { category, .. } = next(&mut rx).await else {
             panic!("not closed")
         };
@@ -635,7 +658,8 @@ mod tests {
     async fn kill_reports_released_once() {
         let dir = Scratch::new("cstream-kill");
         let mut fake = fake_core(&dir);
-        let (session, mut rx) = CoreSession::start(&fake.target, "t1", StreamMode::Observe, None);
+        let (session, mut rx) =
+            CoreSession::start(&fake.target, "t1", StreamMode::Observe, None, images(&dir));
         recv(&mut fake.calls).await;
         fake.push.send(encode(3, DATA, b"x")).unwrap();
         assert_eq!(next(&mut rx).await, SessionEvent::Live);

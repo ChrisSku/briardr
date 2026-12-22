@@ -20,6 +20,7 @@ use crate::git::{
     base_of, changes, changes_since_base, file_diff, head_tree, ChangeKind, ChangedFile,
     ChangesReport, ChangesState, FileRef, GitError,
 };
+use crate::herdr::backend::Backend;
 use crate::uploads::{quote_path, receive_upload, uploads_root, UploadKind};
 
 /// Runs blocking work (git, file reads, uploads) off the async runtime.
@@ -456,6 +457,44 @@ pub(super) fn register(r: &mut Routes) {
             }
             let lines = ctx.query.get("lines").and_then(|n| n.parse().ok());
             ok(app.d.actions.history(id, lines).await?)
+        },
+    );
+
+    // An image a program shows in the terminal, named by the terminal socket's `images`.
+    r.add(
+        Method::GET,
+        "/api/streams/:id/images/:version",
+        false,
+        |app: Arc<App>, ctx: Ctx| async move {
+            let gone = || action_err(404, "not_found", "Image not found");
+            let id = ctx.param("id");
+            let Backend::Core(core) = app.d.herdr.backend() else {
+                return Err(gone());
+            };
+            if !app.stream_exists(id) {
+                return Err(stream_gone());
+            }
+            let file = core
+                .images(id)
+                .file(ctx.param("version"))
+                .ok_or_else(gone)?;
+            let data = tokio::fs::read(file).await.map_err(|_| gone())?;
+            // The version is a digest of the image, so it can be cached for good.
+            Ok(response(
+                200,
+                data,
+                &[
+                    ("content-type", "image/png".to_string()),
+                    (
+                        "cache-control",
+                        "private, max-age=31536000, immutable".to_string(),
+                    ),
+                    (
+                        "content-security-policy",
+                        "default-src 'none'; sandbox".to_string(),
+                    ),
+                ],
+            ))
         },
     );
 

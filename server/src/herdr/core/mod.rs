@@ -1,4 +1,5 @@
 pub mod conn;
+pub mod images;
 pub mod keys;
 pub mod layout;
 pub mod model;

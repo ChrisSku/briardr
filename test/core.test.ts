@@ -3,6 +3,7 @@
 //   in that document as the app does, and hides a tab whose terminals all ended;
 // - typing: keys, pastes and clicks arrive encoded for the modes the program turned on, and the browser
 //   terminal's replies as its own;
+// - images: what a program showed before a device opened its terminal, over HTTP and not in the stream;
 // - seen: shared with every Herdr client through `herdr.seen`, and a finished agent alerts;
 // - another machine (a second core joined as one): its terminals are shown, and its files never looked for here.
 import assert from 'node:assert/strict';
@@ -129,6 +130,34 @@ describe('typing', () => {
     assert.equal(await send({ t: 'reply', data: '\x1b[?1;2c' }), '1b 5b 3f 31 3b 32 63');
     o.close();
     core.hc('kill', t);
+  });
+});
+
+describe('images', () => {
+  test('an image shown before a device opens the terminal is there, follows its cells, and goes with the terminal', async () => {
+    const t = run('python3', path.resolve('test/fixtures/image.py'));
+    await waitUntil('the agent', async () => (await stream(t))?.kind === 'agent');
+    const dir = path.join(s.dataDir, 'state', 'terminal-images');
+    const kept = () => (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((d) => d.startsWith(`${t}.`));
+    // Sent again until Briardr, which starts following the terminal about now, has it.
+    await waitUntil('the image', async () => (core.hc('keys', t, 'enter'), kept().length > 0));
+
+    const o = ws(s, `/ws/term?v=1&pane=${t}&mode=observe`);
+    const isImages = (m: any) => m.t === 'images';
+    const [image] = (await until(o, isImages)).find(isImages).images;
+    assert.deepEqual([image.id, image.cols, image.rows], [0x59d939, 10, 4]);
+    const url = `/api/streams/${t}/images/${image.version}`;
+    const got = await request(s, 'GET', url);
+    assert.deepEqual([got.status, got.headers['content-type']], [200, 'image/png']);
+    assert.equal((await request(s, 'GET', url, undefined, { cookie: false })).status, 401);
+    assert.equal((await request(s, 'GET', `/api/streams/${t}/images/0000`)).status, 404);
+
+    core.hc('keys', t, '-');
+    const smaller = (await until(o, (m) => isImages(m) && m.images[0].cols === 6)).findLast(isImages).images[0];
+    assert.deepEqual(smaller, { ...image, cols: 6, rows: 2 });
+    o.close();
+    core.hc('kill', t);
+    await waitUntil('its images gone', async () => kept().length === 0);
   });
 });
 
