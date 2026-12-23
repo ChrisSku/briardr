@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, test } from 'bun:test';
-import { buildPlugin, closeWorkspace, installPlugin, opened, request, startServer, testPane, until, ws, type TestServer } from './helpers.ts';
+import { buildPlugin, closeWorkspace, installPlugin, opened, request, startServer, testPane, until, ws, waitUntil, type TestServer } from './helpers.ts';
 
 let s: TestServer;
 let pane: string;
@@ -184,6 +184,13 @@ describe('plugins', () => {
     // Turned off: refused, and the process is gone.
     assert.equal((await api('PUT', '/api/plugins/echo', { enabled: false })).status, 200);
     assert.equal((await api('GET', '/api/plugins/echo/hello')).json.error, 'plugin_disabled');
-    assert.throws(() => process.kill(again.json.pid, 0));
+    const runs = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    await waitUntil('the backend to be gone', () => !runs(again.json.pid)); // killed by then, reaped soon after
   });
 });

@@ -481,6 +481,17 @@ struct ProcessInfo {
     foreground_processes: Vec<PaneProcess>,
 }
 
+impl ProcessInfo {
+    /// The shell's name while it's alone in the foreground. Just after the pane is made, its process is
+    /// still Herdr's own, about to become the shell.
+    fn waiting_shell(self) -> Option<String> {
+        match self.foreground_processes.as_slice() {
+            [only] if only.pid == self.shell_pid && only.name != "herdr" => Some(only.name.clone()),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct PaneProcess {
     pid: u64,
@@ -601,10 +612,7 @@ impl Actions {
                 .and_then(|r| {
                     serde_json::from_value::<ProcessInfo>(r["process_info"].clone()).ok()
                 });
-            let shell = info.and_then(|i| match i.foreground_processes.as_slice() {
-                [only] if only.pid == i.shell_pid => Some(only.name.clone()),
-                _ => None,
-            });
+            let shell = info.and_then(|i| i.waiting_shell());
             if shell.is_some() || Instant::now() >= deadline {
                 return shell;
             }
@@ -1053,6 +1061,27 @@ mod tests {
             ),
             dir,
         )
+    }
+
+    #[test]
+    fn a_pane_has_its_shell_once_it_is_alone_and_no_longer_herdr() {
+        let shell = |processes: Value| {
+            let info = json!({ "shell_pid": 7, "foreground_processes": processes });
+            serde_json::from_value::<ProcessInfo>(info)
+                .unwrap()
+                .waiting_shell()
+        };
+        assert_eq!(
+            shell(json!([{ "pid": 7, "name": "zsh" }])),
+            Some("zsh".into())
+        );
+        assert_eq!(shell(json!([{ "pid": 7, "name": "herdr" }])), None);
+        assert_eq!(shell(json!([{ "pid": 8, "name": "git" }])), None);
+        assert_eq!(
+            shell(json!([{ "pid": 8, "name": "git" }, { "pid": 7, "name": "zsh" }])),
+            None
+        );
+        assert_eq!(shell(json!([])), None);
     }
 
     #[test]
