@@ -5,6 +5,14 @@ Notable changes to Briardr, newest first. Each version's section becomes its
 [Semantic Versioning](https://semver.org); before 1.0, a minor version can change setup or behavior, so
 read its notes before upgrading.
 
+## 0.3.35
+
+- **Images Claude Code shows in the terminal are shown in Briardr too.** With the Herdr desktop app, the
+  pictures Claude Code reads or makes were empty frames on your devices. They now appear in the terminal and in
+  Peek, also when they were shown before you opened the stream. An image shown before this update stays empty,
+  as Claude Code sends each one only once. The images are kept in Briardr's data folder, readable only by you,
+  until their terminal closes. ([#86](https://github.com/ChrisSku/briardr/pull/86))
+
 ## 0.3.34
 
 - **Dependencies with known advisories are updated.** In the server, serde_json 1.0.157 (RUSTSEC-2026-0649,
