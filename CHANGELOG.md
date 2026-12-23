@@ -5,6 +5,12 @@ Notable changes to Briardr, newest first. Each version's section becomes its
 [Semantic Versioning](https://semver.org); before 1.0, a minor version can change setup or behavior, so
 read its notes before upgrading.
 
+## 0.3.38
+
+- **A new agent no longer starts without its prompt now and then.** With Herdr TUI, Briardr looks at the new pane's
+  shell before it hands the prompt over. Asked in the pane's first moments, Herdr names itself there, which
+  Briardr took for a shell it can't hand a prompt to. It now waits for the shell. ([#92](https://github.com/ChrisSku/briardr/pull/92))
+
 ## 0.3.37
 
 - **Tap an image in the terminal to see it full screen.** Pinch or double-tap to zoom, and swipe down to close
