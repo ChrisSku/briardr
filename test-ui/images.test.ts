@@ -59,6 +59,47 @@ test('an image sent before the phone opened the terminal is drawn over its cells
   // 10x4 cells, red then blue; the cell after them is the program's own.
   await drawn('the image', [[2, 1], [7, 1], [10, 1]], [red, blue, none]);
   await shot(page, 'terminal-image');
+
+  // A tap opens it full screen, as wide as the phone; a swipe down closes it.
+  const viewer = page.getByRole('dialog', { name: 'Image' });
+  const tapCell = async (col: number, row: number) => {
+    const at = await page.evaluate(([c, r]) => {
+      const term = document.querySelector<any>('.term-host').briardrTerminal.term;
+      const box = document.querySelector('.term-host .xterm-screen')!.getBoundingClientRect();
+      return { x: box.left + ((c! + 0.5) * box.width) / term.cols, y: box.top + ((r! + 0.5) * box.height) / term.rows };
+    }, [col, row]);
+    await page.touchscreen.tap(at.x, at.y);
+  };
+  await tapCell(11, 1); // beside it
+  assert.equal(await viewer.count(), 0);
+  await tapCell(2, 1);
+  await viewer.waitFor();
+  const img = viewer.locator('img');
+  await waitUntil('the image loaded', () => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth === 200));
+  const box = await img.boundingBox();
+  assert.deepEqual([box!.width, box!.height], [page.viewportSize()!.width, page.viewportSize()!.height]);
+  await shot(page, 'terminal-image-full');
+  // WebKit has no way to send a real swipe or pinch: the page gets the pointer events of one.
+  const finger = (type: string, id: number, x: number, y: number) =>
+    viewer.evaluate((v, [type, pointerId, clientX, clientY]) => {
+      v.setPointerCapture = () => {}; // refused for a pointer that isn't there
+      v.dispatchEvent(new PointerEvent(type as string, { pointerId: pointerId as number, clientX: clientX as number, clientY: clientY as number, pointerType: 'touch', bubbles: true }));
+    }, [type, id, x, y] as const);
+  await finger('pointerdown', 1, 150, 300);
+  await finger('pointerdown', 2, 250, 300);
+  await finger('pointermove', 2, 350, 300);
+  assert.ok(Math.abs((await img.boundingBox())!.width - 2 * box!.width) < 2, 'pinched to twice its size');
+  await finger('pointermove', 2, 160, 300);
+  await finger('pointerup', 2, 160, 300);
+  await finger('pointerup', 1, 150, 300);
+  await finger('pointerdown', 3, 150, 300);
+  await finger('pointermove', 3, 155, 450);
+  await finger('pointerup', 3, 155, 450);
+  await viewer.waitFor({ state: 'detached' });
+  await tapCell(7, 2);
+  await viewer.getByRole('button', { name: 'Close' }).tap();
+  await viewer.waitFor({ state: 'detached' });
+
   core.hc('keys', t, '-');
   await drawn('the image in 6x2 cells', [[2, 0], [3, 1], [7, 1]], [red, blue, none]);
 

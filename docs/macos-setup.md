@@ -82,6 +82,7 @@ With the Herdr app:
 - Images Claude Code shows in a terminal appear on your devices, also when they were shown before you opened
   it, as long as Briardr was running then. It keeps them in the data directory (`state/terminal-images`,
   readable only by you) until their terminal closes.
+  Tap one to see it full screen; with a mouse, right-click it and choose **View Image**.
 - Terminals on machines the app added (`hc machine ls`) are there too, marked with their machine. Their
   files aren't on this Mac, so Changes, Docs, Files, Preview and uploads aren't offered for them.
 

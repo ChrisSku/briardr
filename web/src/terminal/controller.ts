@@ -245,6 +245,11 @@ export class TerminalController {
     return linkAt(this.term, col, this.term.buffer.active.viewportY + row);
   }
 
+  /** The address of the image shown in a cell of the screen. */
+  imageAt(col: number, row: number): string | null {
+    return this.images.at(col, row);
+  }
+
   setFontSize(px: number) {
     this.opts.fontSize = px;
     this.term.options.fontSize = px;

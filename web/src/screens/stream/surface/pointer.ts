@@ -1,5 +1,5 @@
 // Fingers, the mouse and the wheel on the terminal; the keyboard goes to xterm's own input.
-//  - A tap opens a link, a hold opens the menu of the cell held, and a swipe scrolls (touch.ts).
+//  - A tap opens a link or an image, a hold opens the menu of the cell held, and a swipe scrolls (touch.ts).
 //  - The mouse is as in a real terminal, and its right button opens the menu (mouse.ts).
 //  - A wheel or trackpad scrolls, captured before xterm sees it: with no scrollback, xterm would turn the
 //    wheel into arrow keys.
@@ -23,7 +23,7 @@ import { touchGestures, type Cell } from './touch.ts';
 export interface PointerOptions {
   /** The key bar shows. Without it, a tap puts the focus in the terminal. */
   keyBar: () => boolean;
-  /** Opens a sheet over the terminal (Select Text). */
+  /** Opens a sheet over the terminal (Select Text, an image). */
   open: (sheet: SurfaceSheet) => void;
 }
 
@@ -42,6 +42,13 @@ export function terminalPointer(ctl: TerminalController, opts: PointerOptions) {
     { label: 'Copy Link', icon: 'copy', onSelect: () => copy(url, 'Link copied') },
   ];
 
+  const viewImage = (url: string) => opts.open({ k: 'image', url });
+
+  const cellMenu = (cell: Cell): MenuItem[] => {
+    const image = ctl.imageAt(cell.col, cell.row);
+    return image ? [{ label: 'View Image', icon: 'image', onSelect: () => viewImage(image) }] : textMenu(cell);
+  };
+
   const textMenu = ({ col, row }: Cell): MenuItem[] => {
     const abs = ctl.term.buffer.active.viewportY + row;
     return [
@@ -58,11 +65,13 @@ export function terminalPointer(ctl: TerminalController, opts: PointerOptions) {
     tap(cell) {
       const link = ctl.linkAt(cell.col, cell.row);
       if (link) return openLink(link);
+      const image = ctl.imageAt(cell.col, cell.row);
+      if (image) return viewImage(image);
       if (!opts.keyBar()) ctl.focus();
     },
     hold(cell, at) {
       const link = ctl.linkAt(cell.col, cell.row);
-      openMenu(link ? linkMenu(link) : textMenu(cell), at, link || undefined);
+      openMenu(link ? linkMenu(link) : cellMenu(cell), at, link || undefined);
     },
     scroll,
   });
@@ -99,7 +108,7 @@ export function terminalPointer(ctl: TerminalController, opts: PointerOptions) {
         const cell = ctl.cellAt(e.clientX, e.clientY);
         const sel = ctl.term.getSelection();
         const link = ctl.linkAt(cell.col, cell.row);
-        const items = link ? linkMenu(link) : textMenu(cell);
+        const items = link ? linkMenu(link) : cellMenu(cell);
         if (sel) items.unshift({ label: 'Copy Selection', icon: 'copy', onSelect: () => copy(sel, 'Copied') });
         openMenu(items, { x: e.clientX, y: e.clientY });
       },
