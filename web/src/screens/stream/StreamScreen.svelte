@@ -6,6 +6,7 @@
   App keys this screen by stream ID, so each stream gets its own instance and controller.
 -->
 <script lang="ts">
+  import { api, errorMessage } from '../../api.ts';
   import { isMac, theHost } from '../../host.ts';
   import { onMount, untrack } from 'svelte';
   import { record } from '../../diag.ts';
@@ -13,9 +14,10 @@
   import type { Surface } from '../../routes.ts';
   import { clockSkew, fullScreen, listHidden, markOpened, model, now, prefs, toast, visibleStreamId } from '../../store.ts';
   import { TerminalController } from '../../terminal/controller.ts';
+  import { fileUrl, type Located, type TerminalFile } from '../../terminal/files.ts';
   import { isLocalhostUrl, isWebUrl } from '../../terminal/links.ts';
   import { streamContext } from '../../plugins/context.ts';
-  import { linkHandlers, loadBuiltins, streamTabs } from '../../plugins/registry.svelte.ts';
+  import { fileHandlers, linkHandlers, loadBuiltins, streamTabs } from '../../plugins/registry.svelte.ts';
   import type { Stream } from '../../types.ts';
   import { Icon, iconName, ToolIcon } from '../../ui/icons/index.ts';
   import { Empty, openMenu, since } from '../../ui/kit.ts';
@@ -55,12 +57,36 @@
       await loadBuiltins('streamTabs');
       const st = model.value?.streams.find((x) => x.id === id);
       if (st && linkHandlers.value.some((h) => h.fn(url, st, briardrFor(h.plugin)))) return;
+      const file = fileUrl(url);
+      if (file) return void openFileLink(file);
       if (isLocalhostUrl(url)) toast('Turn on the Preview plugin in Settings → Plugins to open localhost links.');
       else if (isWebUrl(url)) window.open(url, '_blank', 'noopener,noreferrer');
-      else toast('Briardr only opens web links. Hold the link to copy it.');
+      else toast('Briardr only opens web links and files. Hold the link to copy it.');
     },
+    files: { enabled: () => fileHandlers.value.length > 0 && !stream?.machine, locate, open: openFile },
     onNotice: (t) => toast(t),
   });
+
+  async function locate(paths: string[]) {
+    return (await api<{ files: (Located | null)[] }>('POST', `/api/streams/${encodeURIComponent(id)}/files/locate`, { paths })).files;
+  }
+
+  function openFile(file: TerminalFile): boolean {
+    return !!stream && fileHandlers.value.some((h) => h.fn(file, stream, briardrFor(h.plugin)));
+  }
+
+  /** Opens a `file:` link's file. */
+  async function openFileLink({ path, line }: { path: string; line?: number }) {
+    if (stream?.machine) return toast('That file is on another machine.');
+    if (!fileHandlers.value.length) return toast('Turn on the Files plugin in Settings → Plugins to open files.');
+    try {
+      const [found] = await locate([path]);
+      if (found) openFile({ ...found, line });
+      else toast('That file isn’t in this stream’s folder.');
+    } catch (e) {
+      toast(errorMessage(e, 'Couldn’t open that file.'));
+    }
+  }
 
   /** Each plugin's context for this stream, made once. */
   const contexts = new Map<string, ReturnType<typeof streamContext>>();

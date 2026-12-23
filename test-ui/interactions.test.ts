@@ -1154,6 +1154,66 @@ describe('agents list, peek, banners and links', () => {
     assert.equal(await a.page.evaluate(() => (window as any).copied), undefined);
   });
 
+  test('files the terminal names open in Files at their line, with a click, a tap or from their menu', async () => {
+    await settleShell();
+    fs.mkdirSync(path.join(ws.dir, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(ws.dir, 'lib', 'named.ts'), Array.from({ length: 80 }, (_, i) => `const n${i + 1} = ${i + 1};\n`).join(''));
+    const a = await device('mac', 'mac-files');
+    onTestFinished(() => a.ctx.close().catch(() => {}));
+    await openTarget(a.page);
+    const show = (page: Page, text: string) => (herdr('pane', 'run', ws.pane, `clear; echo '${text}'`), cellOf(page, text));
+    const line = (page: Page, n: number) => page.locator('.fv-sel-label', { hasText: `Line ${n}` }).waitFor();
+    const terminal = (page: Page) => page.getByRole('tab', { name: 'Terminal' }).click();
+
+    let pt = await show(a.page, 'lib/named.ts:60:3 and/or');
+    await a.page.mouse.move(pt.x, pt.y);
+    await a.page.locator('.xterm-cursor-pointer').waitFor(); // underlined once the host has said it's a file
+    await a.page.mouse.click(pt.x, pt.y);
+    await a.page.getByRole('tab', { name: 'Files', selected: true }).waitFor();
+    await line(a.page, 60);
+    await a.page.locator('.ft-row', { hasText: 'named.ts' }).waitFor(); // its folder is open in the tree
+    await terminal(a.page);
+
+    // A hyperlink to a file, as agents print them; one outside the folder says so.
+    const link = async (target: string) => {
+      herdr('pane', 'run', ws.pane, `clear; printf '\\e]8;;file://${target}\\e\\\\the-file\\e]8;;\\e\\\\\\n'`);
+      const p = await cellOf(a.page, 'the-file');
+      await a.page.mouse.move(p.x + 60, p.y + 60);
+      await a.page.mouse.move(p.x, p.y, { steps: 5 }); // xterm looks for links when the cell changes
+      await sleep(200);
+      await a.page.mouse.click(p.x, p.y);
+    };
+    await link('/etc/hosts');
+    await a.page.getByText('That file isn’t in this stream’s folder.').waitFor();
+    await link(`${path.join(ws.dir, 'lib', 'named.ts')}#L42`);
+    await line(a.page, 42);
+    await a.ctx.close();
+
+    const phone = await device('iphone', 'phone-files');
+    onTestFinished(() => phone.ctx.close().catch(() => {}));
+    await openTarget(phone.page);
+    const xterm = phone.page.locator('.term-screen .xterm-screen');
+    const finger = (at: { x: number; y: number }) => ({ pointerId: 6, clientX: at.x, clientY: at.y, pointerType: 'touch', isPrimary: true });
+    pt = await show(phone.page, 'lib/named.ts:33');
+    await xterm.dispatchEvent('pointerdown', finger(pt));
+    await xterm.dispatchEvent('pointerup', finger(pt));
+    await line(phone.page, 33);
+    await terminal(phone.page);
+    pt = await cellOf(phone.page, 'lib/named.ts:33');
+    await xterm.dispatchEvent('pointerdown', finger(pt));
+    await phone.page.getByRole('menuitem', { name: 'Copy Path' }).waitFor();
+    await xterm.dispatchEvent('pointerup', finger(pt));
+    await phone.page.getByRole('menuitem', { name: 'Select Text' }).click();
+    assert.equal(await phone.page.evaluate(() => (document.querySelector('.term-host') as any).briardrTerminal.term.getSelection()), 'lib/named.ts:33');
+    // A folder opens in the tree. The first tap ends the selection.
+    await xterm.dispatchEvent('pointerdown', finger(pt));
+    await xterm.dispatchEvent('pointerup', finger(pt));
+    pt = await show(phone.page, './lib/');
+    await xterm.dispatchEvent('pointerdown', finger(pt));
+    await xterm.dispatchEvent('pointerup', finger(pt));
+    await phone.page.locator('.ft-row', { hasText: 'named.ts' }).waitFor();
+  });
+
   test('with a finger, a hold selects the word in place; dragging and its handles change it, output waits, and Copy copies it', async () => {
     await settleShell();
     const a = await device('iphone', 'phone-select');

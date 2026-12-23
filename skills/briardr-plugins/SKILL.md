@@ -74,6 +74,7 @@ export default definePlugin({
   streamTabs: { ci: Tab },        // keys are the IDs in "contributes"
   // appTabs: { … }, settings: { … },
   // onTerminalLink(url, stream, briardr) { return false }  // true = this plugin handled a tapped link
+  // onTerminalFile({ path, dir, line }, stream, briardr) { return false }  // the same for a file's name
 });
 ```
 

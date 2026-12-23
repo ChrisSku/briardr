@@ -30,7 +30,7 @@ Home Screen Web Push (iOS/iPadOS 16.4 or later). Browser automation covers layou
 it does not establish real push delivery on a physical device.
 
 On a touch screen, the keyboard key in the key bar opens and closes the on-screen keyboard. A tap on
-the terminal opens a link or does nothing, and a swipe scrolls, so you can scroll back while the
+the terminal opens a link or a file or does nothing, and a swipe scrolls, so you can scroll back while the
 keyboard is up. Where a hardware keyboard hides the key bar (on an iPad), a tap puts the focus in the
 terminal.
 
@@ -38,7 +38,13 @@ To select text there, hold it (or tap it twice): that selects the word, and drag
 The handles at both ends change the selection, and the bubble over it copies it, takes in the whole line
 or everything, or opens the screen's text in a sheet (**As text…**) for the device's own text tools. The
 terminal's output waits while text is selected, so nothing moves under your finger, and shows when you
-copy, tap elsewhere or type. Holding a link offers to open or copy it, or to select from there.
+copy, tap elsewhere or type. Holding a link or a file's name offers to open or copy it, or to select from
+there.
+
+Files that a program names in the terminal, like `src/main.rs:12` or a hyperlink to a file, open in the Files
+tab at that line with a tap or a click; folders open in its tree. With a mouse, a name that can be opened is
+underlined. That works for what is in the stream's folder, while the Files plugin is on, and not for a
+terminal on another machine.
 
 To write more than a few words, choose **Compose…** from the key bar's + menu. It is a text field of
 the device, with its autocorrection, editing and the keyboard's dictation, also with a Linux host.

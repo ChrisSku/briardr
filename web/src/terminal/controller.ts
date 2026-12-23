@@ -19,6 +19,7 @@ import type { CloseCategory, TermMessage, TermRequest } from '../protocol.ts';
 import { PROTOCOL, ReconnectingSocket } from '../socket.ts';
 import { TerminalImages } from './images.ts';
 import { applyModsToText, fromKeyEvent, type Outgoing } from './keys.ts';
+import { registerFileLinks, TerminalFiles, type FileLink, type FileSource, type TerminalFile } from './files.ts';
 import { linkAt, registerLinkProvider, selectedText } from './links.ts';
 import { activeMods, consumeMods } from './mods.ts';
 import { theHost, TheHost } from '../host.ts';
@@ -79,6 +80,8 @@ export interface ControllerOptions {
   fontSize: number;
   screenReader: boolean;
   onLink: (url: string) => void;
+  /** Files named in the terminal's text; without it, as in Peek, they are just text. */
+  files?: FileSource & { open(file: TerminalFile): void };
   onNotice: (text: string) => void;
 }
 
@@ -116,6 +119,7 @@ export class TerminalController {
   private heldBytes = 0;
   private webgl: WebglAddon | null = null;
   private images: TerminalImages;
+  private files: TerminalFiles | null = null;
   private desired = { cols: 80, rows: 24 };
   private themeOff: () => void;
 
@@ -138,7 +142,7 @@ export class TerminalController {
       linkHandler: {
         // Not a drag that selected text in the link (as in registerLinkProvider).
         activate: (_e, uri) => void (this.term.hasSelection() || this.opts.onLink(uri)),
-        allowNonHttpProtocols: false,
+        allowNonHttpProtocols: true, // onLink opens web links and files, and refuses the rest
       },
     });
     this.term.loadAddon(this.serialize);
@@ -162,6 +166,10 @@ export class TerminalController {
     });
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
     registerLinkProvider(this.term, (url) => this.opts.onLink(url));
+    if (opts.files) {
+      this.files = new TerminalFiles(this.term, opts.files);
+      registerFileLinks(this.term, this.files, opts.files.open);
+    }
   }
 
   // ---------- view ----------
@@ -257,6 +265,16 @@ export class TerminalController {
 
   linkAt(col: number, row: number): string | null {
     return linkAt(this.term, col, this.term.buffer.active.viewportY + row);
+  }
+
+  /** The file named at a cell of the screen; null right away where the text can't name one. */
+  fileAt(col: number, row: number): Promise<FileLink | null> | null {
+    return this.files?.at(col, this.term.buffer.active.viewportY + row) ?? null;
+  }
+
+  /** The same, if it's known without asking the server. */
+  knownFileAt(col: number, row: number): FileLink | null {
+    return this.files?.known(col, this.term.buffer.active.viewportY + row) ?? null;
   }
 
   /** The address of the image shown in a cell of the screen. */
