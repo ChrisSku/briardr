@@ -266,7 +266,8 @@ pub async fn serve(paths: Paths, quiet: bool) -> Result<Running, ServeError> {
     )));
 
     let auth = Arc::new(Auth::new(paths.devices(), paths.pairing()));
-    let herdr = Herdr::new(Target::of(&cfg), diag.clone());
+    let images = crate::herdr::core::images::Images::open(paths.terminal_images());
+    let herdr = Herdr::new(Target::of(&cfg), diag.clone(), images);
     let host = the_host(&caps);
     let actions = Arc::new(Actions::new(herdr.clone(), host.clone()));
     let hub = Arc::new(TerminalHub::new(herdr.clone(), diag.clone(), host.clone()));

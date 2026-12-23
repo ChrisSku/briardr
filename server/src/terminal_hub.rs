@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use crate::app::{now_ms, Query};
 use crate::diag::Diagnostics;
 use crate::herdr::backend::{Backend, Herdr};
+use crate::herdr::core::images::{Changes, Image};
 use crate::herdr::core::stream::CoreSession;
 use crate::herdr::model::Model;
 use crate::herdr::rpc::HerdrError;
@@ -235,6 +236,10 @@ pub(crate) enum TermMessage<'a> {
     Modes {
         mouse: bool,
     },
+    /// Images the stream's cells can show: all of them when it goes live, then each that changes.
+    Images {
+        images: Vec<Image>,
+    },
     Warning {
         code: &'static str,
     },
@@ -406,6 +411,14 @@ pub struct TerminalHub {
     sent: AtomicUsize,
 }
 
+/// The next images that change, for a stream that has them (else never).
+async fn next_images(changes: &mut Option<Changes>) -> Vec<Image> {
+    match changes {
+        Some(c) => c.next().await,
+        None => std::future::pending().await,
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -546,6 +559,12 @@ impl TerminalHub {
             (StreamMode::Control, Some(c), Some(r)) => Some((c, r)),
             _ => None,
         };
+        let images = match &backend {
+            Backend::Core(c) => Some(c.images(&pane_id)),
+            Backend::Tui(_) => None,
+        };
+        // Followed before the list is sent, so no change in between is missed.
+        let mut image_changes = images.as_ref().map(|i| i.changes());
         let (session, mut events): (Box<dyn PaneStream>, _) = match &backend {
             Backend::Tui(h) => {
                 let (s, e) =
@@ -553,7 +572,8 @@ impl TerminalHub {
                 (Box::new(s), e)
             }
             Backend::Core(c) => {
-                let (s, e) = CoreSession::start(&c.target(), &pane_id, mode, size);
+                let (s, e) =
+                    CoreSession::start(&c.target(), &pane_id, mode, size, c.images(&pane_id));
                 (Box::new(s), e)
             }
         };
@@ -606,6 +626,9 @@ impl TerminalHub {
                             live_pending = false;
                             self.event("term_live", json!({"mode": mode.as_str(), "ms": now_ms().saturating_sub(t0)}));
                             conn.send(&TermMessage::Live { mode, width: f.width, height: f.height });
+                            if let Some(images) = images.as_ref().map(|i| i.list()).filter(|l| !l.is_empty()) {
+                                conn.send(&TermMessage::Images { images });
+                            }
                         }
                         let _ = conn.tx.send(Out::Binary(encode_frame(&f), f.credit));
                     }
@@ -628,6 +651,7 @@ impl TerminalHub {
                     }
                     None => events_open = false,
                 },
+                images = next_images(&mut image_changes) => conn.send(&TermMessage::Images { images }),
                 out = out_rx.recv() => match out {
                     Some(Out::Text(s)) => {
                         if ws.send(Message::Text(s.into())).await.is_err() {

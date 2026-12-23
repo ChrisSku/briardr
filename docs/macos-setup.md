@@ -79,6 +79,9 @@ With the Herdr app:
   finished one in Briardr marks it seen in the app too (and **Mark as not seen** makes it finished again
   everywhere).
 - The terminal you type in gets your device's size; when you leave, it goes back to the Herdr app's.
+- Images Claude Code shows in a terminal appear on your devices, also when they were shown before you opened
+  it, as long as Briardr was running then. It keeps them in the data directory (`state/terminal-images`,
+  readable only by you) until their terminal closes.
 - Terminals on machines the app added (`hc machine ls`) are there too, marked with their machine. Their
   files aren't on this Mac, so Changes, Docs, Files, Preview and uploads aren't offered for them.
 

@@ -1,13 +1,16 @@
 // The program's input modes, read from its raw output (herdr-core passes it on, and its first paint
 // replays the modes). herdr-core never encodes keys, so Briardr does it for these modes, as a
 // terminal would (`keys.rs`). Mouse and focus reporting are taken out of what the browser's terminal
-// gets: Briardr reports the mouse and focus itself, and the browser's would report them again.
+// gets: Briardr reports the mouse and focus itself, and the browser's would report them again. So are
+// graphics commands, which `images.rs` reads.
 const ESC: u8 = 0x1b;
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
 const BEL: u8 = 0x07;
 /// Control sequences are short; a longer one is passed on unexamined.
 const MAX_CSI: usize = 64;
+/// A graphics command longer than this is dropped; programs send images in chunks of 4096 bytes.
+const MAX_GRAPHICS: usize = 1024 * 1024;
 /// How many kitty keyboard flag sets a screen remembers (as Ghostty and kitty do).
 const KITTY_STACK: usize = 8;
 /// DEC private modes for mouse and focus reporting, which the browser's terminal never gets.
@@ -141,6 +144,12 @@ enum State {
     Str,
     /// ESC inside a string: ST, or the start of another sequence.
     StrEsc,
+    /// After `ESC _`: `G` makes it a graphics command.
+    Apc,
+    /// Inside a graphics command, which isn't passed on.
+    Graphics,
+    /// ESC inside a graphics command.
+    GraphicsEsc,
 }
 
 /// Reads one stream's output across chunks: a sequence may arrive split.
@@ -150,6 +159,10 @@ pub struct Vt {
     state: State,
     /// The escape sequence being read.
     seq: Vec<u8>,
+    /// The graphics command being read.
+    command: Vec<u8>,
+    /// Graphics commands read and not yet taken, without their `ESC _ G` and `ESC \`.
+    graphics: Vec<Vec<u8>>,
 }
 
 impl Vt {
@@ -160,6 +173,11 @@ impl Vt {
             self.step(b, &mut out);
         }
         out
+    }
+
+    /// The graphics commands (kitty's `ESC _ G … ESC \`) in what was fed since the last call.
+    pub fn take_graphics(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.graphics)
     }
 
     fn step(&mut self, b: u8, out: &mut Vec<u8>) {
@@ -177,13 +195,17 @@ impl Vt {
                     self.seq.push(b);
                     self.state = State::Csi;
                 }
+                b'_' => {
+                    self.seq.push(b);
+                    self.state = State::Apc;
+                }
                 // Another ESC abandons this one.
                 ESC => out.push(ESC),
                 _ => {
                     out.append(&mut self.seq);
                     out.push(b);
                     self.state = match b {
-                        b']' | b'P' | b'_' | b'^' | b'X' => State::Str,
+                        b']' | b'P' | b'^' | b'X' => State::Str,
                         _ => State::Ground,
                     };
                     if b == b'c' {
@@ -237,6 +259,38 @@ impl Vt {
                     }
                 }
             },
+            State::Apc => {
+                if b == b'G' {
+                    self.seq.clear();
+                    self.state = State::Graphics;
+                } else {
+                    out.append(&mut self.seq);
+                    self.state = State::Str;
+                    self.step(b, out);
+                }
+            }
+            State::Graphics => match b {
+                ESC => self.state = State::GraphicsEsc,
+                CAN | SUB => {
+                    self.command.clear();
+                    self.state = State::Ground;
+                }
+                _ if self.command.len() <= MAX_GRAPHICS => self.command.push(b),
+                _ => {}
+            },
+            State::GraphicsEsc => {
+                let command = std::mem::take(&mut self.command);
+                if b == b'\\' {
+                    if command.len() <= MAX_GRAPHICS {
+                        self.graphics.push(command);
+                    }
+                    self.state = State::Ground;
+                } else {
+                    self.seq.push(ESC);
+                    self.state = State::Esc;
+                    self.step(b, out);
+                }
+            }
             State::StrEsc => {
                 if b == b'\\' {
                     out.extend([ESC, b]);
@@ -352,6 +406,34 @@ mod tests {
         let mut vt = Vt::default();
         assert_eq!(vt.feed(b"\x1b]0;t\x1b[?1000hz"), b"\x1b]0;t\x1b\\z");
         assert_eq!(vt.modes.tracking, Tracking::Normal);
+    }
+
+    #[test]
+    fn graphics_commands_are_taken_out_and_other_apcs_pass() {
+        let mut vt = Vt::default();
+        let mut out = vt.feed(b"a\x1b_Ga=T,i=1,m=1;QU");
+        out.extend(vt.feed(b"JD\x1b"));
+        assert_eq!(vt.take_graphics(), Vec::<Vec<u8>>::new());
+        out.extend(vt.feed(b"\\b\x1b_Gm=0;\x1b\\c\x1b_x\x1b\\"));
+        assert_eq!(out, b"abc\x1b_x\x1b\\");
+        assert_eq!(
+            vt.take_graphics(),
+            [b"a=T,i=1,m=1;QUJD".to_vec(), b"m=0;".to_vec()]
+        );
+        // One that is cut off is dropped, and what cut it off still counts.
+        assert_eq!(
+            vt.feed(b"\x1b_Ga=T;QQ\x18d\x1b_Ga=T\x1b[?1he"),
+            b"d\x1b[?1he"
+        );
+        assert!(vt.modes.app_cursor);
+        let long = [
+            b"\x1b_G",
+            vec![b'A'; MAX_GRAPHICS + 9].as_slice(),
+            b"\x1b\\f",
+        ]
+        .concat();
+        assert_eq!(vt.feed(&long), b"f");
+        assert!(vt.take_graphics().is_empty());
     }
 
     #[test]

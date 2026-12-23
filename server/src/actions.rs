@@ -1044,7 +1044,11 @@ mod tests {
         };
         (
             Actions::new(
-                Herdr::new(crate::herdr::backend::Target::Tui(target), diag),
+                Herdr::new(
+                    crate::herdr::backend::Target::Tui(target),
+                    diag,
+                    crate::herdr::core::images::Images::open(dir.join("images")),
+                ),
                 host.to_string(),
             ),
             dir,

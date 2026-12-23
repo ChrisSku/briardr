@@ -11,11 +11,11 @@ views and actions around them.
 | --- | --- |
 | `server/` | Rust binary: HTTPS, WebSockets, authentication, Herdr bridge, Git/files/docs, notes, previews, usage, notifications, and host integrations. |
 | `server/src/herdr/` | Local control-socket requests, normalized state, events, and terminal sessions; `backend.rs` switches between Herdr TUI and herdr-core. |
-| `server/src/herdr/core/` | herdr-core: its framed connection, terminal records and the Herdr app's layout documents (one per machine), terminal streams, and the key, paste and mouse encoding for the program's modes (herdr-core takes bytes). |
+| `server/src/herdr/core/` | herdr-core: its framed connection, terminal records and the Herdr app's layout documents (one per machine), terminal streams, and the key, paste and mouse encoding for the program's modes (herdr-core takes bytes); `images.rs` keeps the images programs show there. |
 | `server/src/terminal_hub.rs` | Per-device terminal ownership, observation, control, and release. |
 | `web/src/protocol.ts` | The API's answers and both sockets' messages as TypeScript, generated from the server's types (`server/src/app/protocol.rs`, `mise run protocol`). |
 | `web/src/screens/` | Svelte app screens, stream tools, settings, and responsive navigation. |
-| `web/src/terminal/` | Browser terminal controller, input rules, keys, and links. |
+| `web/src/terminal/` | Browser terminal controller, input rules, keys, links, and images drawn over their cells. |
 | `web/src/sw.ts` | Offline shell, versioned assets, and push handling. Live operations need a connection. |
 | `web/src/sdk/`, `web/src/plugins/` | `@briardr/sdk`, the only API plugins get, and the client side of loading them. |
 | `plugins/` | Built-in plugins (Files, Changes, Preview, Docs, Notes, Usage), made like any installed plugin; `plugins/template` is what `briardr create plugin` starts from. |

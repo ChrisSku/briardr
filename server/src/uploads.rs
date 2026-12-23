@@ -199,7 +199,11 @@ pub fn receive_upload(
     Ok(final_path)
 }
 
-fn write_then_rename(partial: &Path, final_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_then_rename(
+    partial: &Path,
+    final_path: &Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
     let mut out = OpenOptions::new()
         .write(true)
         .create_new(true)

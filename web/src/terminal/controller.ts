@@ -17,6 +17,7 @@ import { idbGet, idbSet, type CachedScreen } from '../idb.ts';
 import { viewportInset } from '../keyboard.svelte.ts';
 import type { CloseCategory, TermMessage, TermRequest } from '../protocol.ts';
 import { PROTOCOL, ReconnectingSocket } from '../socket.ts';
+import { TerminalImages } from './images.ts';
 import { applyModsToText, fromKeyEvent, type Outgoing } from './keys.ts';
 import { linkAt, registerLinkProvider } from './links.ts';
 import { activeMods, consumeMods } from './mods.ts';
@@ -107,6 +108,7 @@ export class TerminalController {
   /** The program takes the mouse, so scrolling goes to it (herdr-core says; Herdr TUI doesn't). */
   private programMouse = false;
   private webgl: WebglAddon | null = null;
+  private images: TerminalImages;
   private desired = { cols: 80, rows: 24 };
   private themeOff: () => void;
 
@@ -134,6 +136,7 @@ export class TerminalController {
     this.term.loadAddon(this.serialize);
     this.term.loadAddon(new Unicode11Addon());
     this.term.unicode.activeVersion = '11';
+    this.images = new TerminalImages(this.term, (version) => `/api/streams/${encodeURIComponent(opts.streamId)}/images/${version}`);
     // Removed in dispose(): a listener left on the theme keeps the whole terminal reachable.
     this.themeOff = onThemeChange(() => (this.term.options.theme = terminalTheme()));
 
@@ -325,6 +328,9 @@ export class TerminalController {
               message: null,
             };
             break;
+          case 'images':
+            this.images.add(msg.images);
+            break;
           case 'closed':
             this.onClosed(msg.category, msg.reason);
             break;
@@ -431,6 +437,7 @@ export class TerminalController {
       this.socket.dispose();
       this.themeOff();
       this.resizeObs?.disconnect();
+      this.images.dispose();
       this.webgl?.dispose();
       this.term.dispose();
     };
