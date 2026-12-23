@@ -136,7 +136,8 @@ export class TerminalController {
       macOptionIsMeta: false,
       theme: terminalTheme(),
       linkHandler: {
-        activate: (_e, uri) => this.opts.onLink(uri),
+        // Not a drag that selected text in the link (as in registerLinkProvider).
+        activate: (_e, uri) => void (this.term.hasSelection() || this.opts.onLink(uri)),
         allowNonHttpProtocols: false,
       },
     });

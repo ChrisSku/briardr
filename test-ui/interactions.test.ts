@@ -1070,6 +1070,12 @@ describe('agents list, peek, banners and links', () => {
     await a.page.mouse.click(p1.x, p1.y);
     await sleep(400);
     assert.deepEqual(opened, ['https://real.example.org/target'], 'opened the hyperlink’s real destination');
+    // A drag within it selects its text instead.
+    await a.page.mouse.down();
+    await a.page.mouse.move(p1.x + 30, p1.y, { steps: 4 });
+    await a.page.mouse.up();
+    await sleep(200);
+    assert.equal(opened.length, 1, 'selecting text in a link opened it');
     // Click on the wrapped continuation of the long URL: the whole URL opens.
     const p2 = await cellOf(a.page, 'xxxx/end');
     await a.page.mouse.move(p2.x, p2.y);
