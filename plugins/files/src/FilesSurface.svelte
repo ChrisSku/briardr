@@ -9,10 +9,11 @@
   import { untrack } from 'svelte';
   import { AsOf, Empty, errorMessage, Icon, PullToRefresh, type StreamTabProps } from '@briardr/sdk';
   import ContentMatches from './ContentMatches.svelte';
-  import { filesView, type ContentMatch, type ContentSearch, type DirList, type FileEntry, type FileSearch } from './files.ts';
+  import { filesView, type ContentSearch, type DirList, type FileEntry, type FileSearch } from './files.ts';
   import FileRow from './FileRow.svelte';
   import FileView from './FileView.svelte';
   import { addFileReference, promptOf } from './prompt.ts';
+  import { consumeFileRequest, fileRequests } from './requests.ts';
   import AskSheet from './AskSheet.svelte';
 
   let { stream, visible, compact, briardr }: StreamTabProps = $props();
@@ -157,10 +158,31 @@
     if (e.dir) toggle(e);
     else selected = e.path;
   }
-  function openMatch(m: ContentMatch) {
-    selected = m.path;
-    goTo = { path: m.path, line: m.line, n: (goTo?.n ?? 0) + 1 };
+  function openAt(path: string, line?: number) {
+    selected = path;
+    goTo = line ? { path, line, n: (goTo?.n ?? 0) + 1 } : null;
   }
+
+  // A file or folder tapped in the terminal, shown in the tree with the folders above it open.
+  $effect(() => {
+    const wanted = fileRequests.value[stream.id];
+    if (!visible || !wanted) return;
+    untrack(() => {
+      consumeFileRequest(stream.id);
+      query = '';
+      const names = wanted.path.split('/').filter(Boolean);
+      const folders = names.map((_, i) => names.slice(0, i + 1).join('/')).slice(0, wanted.dir ? undefined : -1);
+      expanded = new Set([...expanded, ...folders]);
+      // Listed again: what the terminal just named may be new.
+      for (const f of ['', ...folders]) if (!loading.has(f)) void loadDir(f);
+      if (wanted.dir) {
+        selected = null;
+        treeOpen = true;
+      } else {
+        openAt(wanted.path, wanted.line);
+      }
+    });
+  });
 
   function entryMenu(e: FileEntry, at: { x: number; y: number } | HTMLElement) {
     briardr.menu([
@@ -315,7 +337,7 @@
                 <li class="ft-note" style:--depth={r.depth}>{r.kind === 'loading' ? 'Loading…' : r.text}</li>
               {/if}
             {/each}
-            {#if searchQuery && found}<ContentMatches matches={found.matches} {selected} onOpen={openMatch} />{/if}
+            {#if searchQuery && found}<ContentMatches matches={found.matches} {selected} onOpen={(m) => openAt(m.path, m.line)} />{/if}
           </ul>
           {#if searchQuery && search?.truncated}<p class="ft-search-status muted">Search limited. Try a more specific filename.</p>{/if}
           {#if searchQuery && found?.truncated}<p class="ft-search-status muted">{found.matches.length ? `Showing the first ${found.matches.length} lines.` : 'Search limited.'} Try something more specific.</p>{/if}

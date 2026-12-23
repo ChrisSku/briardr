@@ -1,6 +1,6 @@
 // Fingers, the mouse and the wheel on the terminal; the keyboard goes to xterm's own input.
-//  - A tap opens a link or an image, and a swipe scrolls (touch.ts). A hold or a double tap selects text
-//    (selection.svelte.ts); on a link or an image, a hold opens its menu. With text selected, a tap ends that.
+//  - A tap opens a link, a file or an image, and a swipe scrolls (touch.ts). A hold or a double tap selects text
+//    (selection.svelte.ts); on what a tap opens, a hold opens its menu. With text selected, a tap ends that.
 //  - The mouse is as in a real terminal, and its right button opens the menu (mouse.ts).
 //  - A wheel or trackpad scrolls, captured before xterm sees it: with no scrollback, xterm would turn the
 //    wheel into arrow keys.
@@ -14,6 +14,7 @@
 // take focus (closing it), so that mousedown stops here.
 import { toast } from '../../../store.ts';
 import type { TerminalController } from '../../../terminal/controller.ts';
+import type { FileLink } from '../../../terminal/files.ts';
 import { logicalLineAt, screenSelection, selectedText } from '../../../terminal/links.ts';
 import { openMenu, type MenuItem } from '../../../ui/kit.ts';
 import { mouseInput } from './mouse.ts';
@@ -47,6 +48,19 @@ export function terminalPointer(ctl: TerminalController, selection: TouchSelecti
     { label: 'Copy Link', icon: 'copy', onSelect: () => copy(url, 'Link copied') },
   ];
 
+  const fileMenu = ({ text, file }: FileLink): MenuItem[] => [
+    { label: file.dir ? 'Open Folder' : 'Open File', icon: file.dir ? 'folder' : 'file', onSelect: () => ctl.opts.files?.open(file) },
+    { label: 'Copy Path', icon: 'copy', onSelect: () => copy(text, 'Path copied') },
+  ];
+
+  /** What a link or a file at a cell offers, and what the menu is about. */
+  const targetMenu = ({ col, row }: Cell): { items: MenuItem[]; title: string } | null => {
+    const link = ctl.linkAt(col, row);
+    if (link) return { items: linkMenu(link), title: link };
+    const file = ctl.knownFileAt(col, row);
+    return file && { items: fileMenu(file), title: file.text };
+  };
+
   const viewImage = (url: string) => opts.open({ k: 'image', url });
 
   const cellMenu = (cell: Cell): MenuItem[] => {
@@ -78,14 +92,14 @@ export function terminalPointer(ctl: TerminalController, selection: TouchSelecti
       lastTap = { at: performance.now(), cell };
       if (lastTap.at - at < DOUBLE_TAP_MS && Math.abs(cell.row - before.row) <= 1 && Math.abs(cell.col - before.col) <= 3) return selection.start(before)?.end();
       if (!opts.keyBar()) ctl.focus();
+      void ctl.fileAt(cell.col, cell.row)?.then((f) => f && !selection.active && ctl.opts.files?.open(f.file));
     },
     hold(cell, at) {
-      const link = ctl.linkAt(cell.col, cell.row);
-      const image = ctl.imageAt(cell.col, cell.row);
-      const drag = link || image ? null : selection.start(cell);
+      const target = targetMenu(cell);
+      const drag = target || ctl.imageAt(cell.col, cell.row) ? null : selection.start(cell);
       if (drag) return drag;
       const select: MenuItem = { label: 'Select Text', icon: 'clipboard', onSelect: () => selection.start(cell)?.end() };
-      openMenu(link ? [...linkMenu(link), select] : cellMenu(cell), at, link || undefined);
+      openMenu(target ? [...target.items, select] : cellMenu(cell), at, target?.title);
       return null;
     },
     scroll(rows, cell) {
@@ -103,7 +117,12 @@ export function terminalPointer(ctl: TerminalController, selection: TouchSelecti
       onpointerdown(e: PointerEvent) {
         lastPointer = e.pointerType;
         if (e.pointerType === 'mouse') mouse.press(e);
-        else touch.down(e);
+        else {
+          touch.down(e);
+          // Asks about a file's name now, so a hold has the answer.
+          const cell = ctl.cellAt(e.clientX, e.clientY);
+          void ctl.fileAt(cell.col, cell.row);
+        }
       },
       onpointermove(e: PointerEvent) {
         if (e.pointerType === 'mouse') mouse.move(e);
@@ -127,8 +146,7 @@ export function terminalPointer(ctl: TerminalController, selection: TouchSelecti
         if (lastPointer !== 'mouse') return; // Android's own hold, which touch.ts has handled
         const cell = ctl.cellAt(e.clientX, e.clientY);
         const sel = selectedText(ctl.term);
-        const link = ctl.linkAt(cell.col, cell.row);
-        const items = link ? linkMenu(link) : cellMenu(cell);
+        const items = targetMenu(cell)?.items ?? cellMenu(cell);
         if (sel) items.unshift({ label: 'Copy Selection', icon: 'copy', onSelect: () => copy(sel, 'Copied') });
         openMenu(items, { x: e.clientX, y: e.clientY });
       },

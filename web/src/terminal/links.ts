@@ -10,7 +10,7 @@ const OPENS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
  * The web links in text, with their offsets. A link ends before trailing punctuation, and before a closing
  * bracket that closes none opened in it: `(see https://e.org/a)`, but `https://e.org/Rust_(language)`.
  */
-function urlsIn(text: string): { index: number; url: string }[] {
+export function urlsIn(text: string): { index: number; url: string }[] {
   const out = [];
   for (const m of text.matchAll(URL_RE)) {
     let url = m[0];

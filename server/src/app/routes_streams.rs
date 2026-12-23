@@ -12,10 +12,12 @@ use super::{
     action_err, done, json_body_as, now_ms, ok, raw_body, response, stream_gone, upload_body,
     ApiError, App, Ctx, RenameBody, Routes, JSON_LIMIT,
 };
-use crate::actions::{NewProject, NewStream, NewWorkspace};
+use crate::actions::{expand_home, home_dir, NewProject, NewStream, NewWorkspace};
 use crate::dictation::{transcribe, DictationCategory, MAX_AUDIO_BYTES};
 use crate::docs::{list_docs, normalize_lexically, read_asset, read_doc, DocEntry, DocsError};
-use crate::files::{delete_entry, list_dir, read_file, search_contents, search_files, FileEntry};
+use crate::files::{
+    delete_entry, list_dir, locate, read_file, search_contents, search_files, FileEntry, Located,
+};
 use crate::git::{
     base_of, changes, changes_since_base, file_diff, head_tree, ChangeKind, ChangedFile,
     ChangesReport, ChangesState, FileRef, GitError,
@@ -274,6 +276,21 @@ struct FileBody {
     text: Option<String>,
     binary: bool,
     size: u64,
+}
+
+/// The most paths one request may ask about: more than a line of a terminal names.
+const MAX_LOCATE: usize = 32;
+
+/// `POST /api/streams/:id/files/locate`: paths as the terminal's text has them.
+#[derive(Deserialize)]
+struct LocateBody {
+    paths: Vec<String>,
+}
+
+/// What each of them names in the stream's folder, in the same order.
+#[derive(Serialize)]
+struct LocatedBody {
+    files: Vec<Option<Located>>,
 }
 
 /// `POST /api/streams/:id/files/site`: the token of a link that shows the stream's HTML files as pages.
@@ -735,6 +752,28 @@ pub(super) fn register(r: &mut Routes) {
                 text: f.text,
                 size: f.size,
             })
+        },
+    );
+
+    // Which paths in the terminal's text are files there, for opening them from it.
+    r.add(
+        Method::POST,
+        "/api/streams/:id/files/locate",
+        false,
+        |app: Arc<App>, mut ctx: Ctx| async move {
+            let s = app.stream_with_folder(ctx.param("id"))?;
+            let cwd = PathBuf::from(s.cwd.unwrap_or_default());
+            let req: LocateBody = json_body_as(&mut ctx, JSON_LIMIT).await?;
+            let files = blocking(move || {
+                let home = home_dir();
+                req.paths
+                    .iter()
+                    .take(MAX_LOCATE)
+                    .map(|p| locate(&cwd, &expand_home(p, &home)))
+                    .collect()
+            })
+            .await?;
+            ok(LocatedBody { files })
         },
     );
 

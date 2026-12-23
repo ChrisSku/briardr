@@ -99,13 +99,16 @@ export const streamTabs = collect((c) => c.streamTabs, (m, id) => m.streamTabs?.
 export const appTabs = collect((c) => c.appTabs, (m, id) => m.appTabs?.[id]);
 export const settingsSections = collect((c) => c.settings, (m, id) => m.settings?.[id]);
 
-/** Enabled plugins that want to handle terminal links, in order. */
-export const linkHandlers = derived(() =>
-  plugins.value.flatMap((p) => {
-    const fn = p.enabled ? modules.value[p.id]?.onTerminalLink : undefined;
-    return fn ? [{ plugin: p.id, fn }] : [];
-  }),
-);
+const handlers = <K extends 'onTerminalLink' | 'onTerminalFile'>(name: K) =>
+  derived(() =>
+    plugins.value.flatMap((p) => {
+      const fn = p.enabled ? modules.value[p.id]?.[name] : undefined;
+      return fn ? [{ plugin: p.id, fn: fn as NonNullable<PluginModule[K]> }] : [];
+    }),
+  );
+/** Enabled plugins that want to handle terminal links, in order, and those that show files named there. */
+export const linkHandlers = handlers('onTerminalLink');
+export const fileHandlers = handlers('onTerminalFile');
 
 export function isOn(id: string): boolean {
   return plugins.value.some((p) => p.id === id && p.enabled);

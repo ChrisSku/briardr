@@ -3,6 +3,7 @@
 import type { Component } from 'svelte';
 import type { Save, Settings } from '../screens/settings/settings.ts';
 import type { LiveMessage, Section, Tab } from '../protocol.ts';
+import type { TerminalFile } from '../terminal/files.ts';
 import type { HostCaps, Stream } from '../types.ts';
 import type { MenuItem } from '../ui/overlays.ts';
 
@@ -95,6 +96,9 @@ export interface PluginModule {
   settings?: Record<string, Component<SettingsProps>>;
   /** A link tapped in a stream's terminal. Return true when the plugin took it. */
   onTerminalLink?(url: string, stream: Stream, briardr: StreamContext): boolean;
+  /** A file or folder of the stream's, named in its terminal and tapped there. Return true when the plugin
+   *  took it. Names are links only while a plugin that is on has this. */
+  onTerminalFile?(file: TerminalFile, stream: Stream, briardr: StreamContext): boolean;
 }
 
 export function definePlugin(m: PluginModule): PluginModule {

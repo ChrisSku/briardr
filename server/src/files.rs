@@ -212,6 +212,39 @@ pub fn search_files(
     Ok(result)
 }
 
+/// A file or folder of the stream's that text in its terminal names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Located {
+    /// Relative to the stream's folder; empty for the folder itself.
+    pub path: String,
+    pub dir: bool,
+}
+
+/// What `written`, a path in a terminal's text, names inside `folder`: absolute, or relative to the folder
+/// or, in a Git repository, to a folder above it up to the repository's (Git prints paths from there), also
+/// with the `a/` or `b/` of a diff. None for anything missing or outside, without saying which.
+pub fn locate(folder: &Path, written: &str) -> Option<Located> {
+    let root = fs::canonicalize(folder).ok()?;
+    let above = root.ancestors().position(|dir| dir.join(".git").exists());
+    let bare = ["a/", "b/"].iter().find_map(|p| written.strip_prefix(p));
+    let found = [Some(written), bare]
+        .into_iter()
+        .flatten()
+        .find_map(|path| {
+            let above = above.filter(|_| !path.starts_with('/')).unwrap_or(0);
+            (0..=above)
+                .find_map(|up| resolve_inside(&root, &format!("{}{path}", "../".repeat(up))).ok())
+        })?;
+    Some(Located {
+        path: found
+            .strip_prefix(&root)
+            .ok()?
+            .to_string_lossy()
+            .into_owned(),
+        dir: found.is_dir(),
+    })
+}
+
 /// A line that contains what was searched for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContentMatch {
@@ -562,6 +595,40 @@ mod tests {
         let root = base.join("root");
         fs::create_dir_all(&root).unwrap();
         (base, root)
+    }
+
+    #[test]
+    fn locates_what_terminal_text_names_inside_the_folder_only() {
+        let (base, root) = layout();
+        write(&root.join("src/lib.rs"), b"x");
+        let at = |written: &str| locate(&root, written).map(|l| (l.path, l.dir));
+        let file = Some(("src/lib.rs".to_string(), false));
+        assert_eq!(at("src/lib.rs"), file);
+        assert_eq!(at("./src/../src/lib.rs"), file);
+        assert_eq!(at(&root.join("src/lib.rs").to_string_lossy()), file);
+        assert_eq!(at("b/src/lib.rs"), file, "as a diff names it");
+        assert_eq!(at("src/"), Some(("src".into(), true)));
+        assert_eq!(at("src/missing.rs"), None);
+        std::os::unix::fs::symlink(base.join("secret.txt"), root.join("link.txt")).unwrap();
+        for outside in [
+            "../secret.txt",
+            "link.txt",
+            &base.join("secret.txt").to_string_lossy(),
+            "src/lib.rs\0",
+        ] {
+            assert_eq!(at(outside), None, "{outside}");
+        }
+        // In a folder of a repository, Git's paths are the repository's.
+        assert_eq!(at("root/src/lib.rs"), None, "not in a repository");
+        fs::create_dir(base.join(".git")).unwrap();
+        assert_eq!(at("root/src/lib.rs"), file);
+        assert_eq!(at("a/root/src/lib.rs"), file);
+        assert_eq!(at("/root/src/lib.rs"), None, "absolute is absolute");
+        assert_eq!(
+            at("secret.txt"),
+            None,
+            "of the repository, outside the folder"
+        );
     }
 
     fn names(list: &DirList) -> Vec<&str> {

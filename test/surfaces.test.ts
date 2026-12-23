@@ -186,6 +186,17 @@ describe('files', () => {
     assert.deepEqual(src.json.entries.map((e: any) => [e.path, e.dir]), [['src/main.rs', false]]);
   });
 
+  test('says which paths in the terminal’s text are files here, in order, and nothing about others', async () => {
+    const locate = (paths: unknown) => api('POST', `/api/streams/${enc(pane)}/files/locate`, { paths });
+    const r = await locate(['src/main.rs', 'and/or', path.join(dir, 'src'), '../..', '/etc/hosts', './src/main.rs']);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const file = { path: 'src/main.rs', dir: false };
+    assert.deepEqual(r.json.files, [file, null, { path: 'src', dir: true }, null, null, file]);
+    assert.equal((await locate('src/main.rs')).status, 400);
+    assert.equal((await locate(Array(40).fill('src'))).json.files.length, 32);
+    assert.equal((await request(s, 'POST', `/api/streams/${enc(pane)}/files/locate`, { paths: ['src'] }, { cookie: false })).status, 401);
+  });
+
   test('reads text, flags binary files, and refuses paths outside the folder', async () => {
     const f = await api('GET', `/api/streams/${enc(pane)}/files/file?path=${enc('src/main.rs')}`);
     assert.equal(f.status, 200);

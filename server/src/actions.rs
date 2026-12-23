@@ -144,7 +144,7 @@ fn resolve(p: &str) -> String {
     }
 }
 
-fn home_dir() -> String {
+pub fn home_dir() -> String {
     std::env::home_dir()
         .map(|h| h.to_string_lossy().into_owned())
         .unwrap_or_default()

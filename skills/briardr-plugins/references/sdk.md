@@ -10,7 +10,7 @@ nothing else from Briardr: `{{briardr}}/plugins/<id>/`. They're the best example
 
 | Export | What |
 | --- | --- |
-| `definePlugin(m)` | The client entry's default export: `{ streamTabs?, appTabs?, settings?, onTerminalLink? }`. |
+| `definePlugin(m)` | The client entry's default export: `{ streamTabs?, appTabs?, settings?, onTerminalLink?, onTerminalFile? }`. |
 | `Empty` | Empty or failure state: `<Empty title="No runs">Explanation.</Empty>` |
 | `AsOf` | How old data is: `<AsOf at={msSinceEpoch} />` ("as of 2 min ago", in the host's clock); empty when undefined. |
 | `Icon` | `<Icon name="refresh" size={20} label?="…" />`, names as in the manifest's `icon`. |
@@ -32,7 +32,7 @@ nothing else from Briardr: `{{briardr}}/plugins/<id>/`. They're the best example
 | `renderDiagrams(element)` | From `@briardr/sdk/markdown`: draws the Mermaid diagrams in an element holding `renderMarkdown`'s output; call it after each render. Without it they stay code blocks. Mermaid loads only when there's a diagram. |
 | `renderMarkdown(text, { docPath, streamId })` | From `@briardr/sdk/markdown`: Briardr's Markdown renderer, safe for `{@html}` (raw HTML reduced to an allowlist of safe tags, no remote images; relative images load from the stream's folder). Separate so it loads only with plugins that use it. |
 | `API_VERSION` | `1`, the manifest's `"briardr"`. |
-| Types | `Stream`, `StreamTabProps`, `AppTabProps`, `SettingsProps`, `PluginContext`, `StreamContext`, `TerminalAccess`, `PluginModule`, `MenuItem`, `HostCaps`, `AgentState`, `StreamKind`, `Settings`, `Save`. |
+| Types | `Stream`, `StreamTabProps`, `AppTabProps`, `SettingsProps`, `PluginContext`, `StreamContext`, `TerminalAccess`, `TerminalFile`, `PluginModule`, `MenuItem`, `HostCaps`, `AgentState`, `StreamKind`, `Settings`, `Save`. |
 
 ## Props
 
