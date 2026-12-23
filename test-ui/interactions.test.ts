@@ -347,6 +347,33 @@ describe('terminal input (iPhone)', () => {
     }
   });
 
+  test('zooming the page isn’t taken for the keyboard, which is still seen on a zoomed page', async () => {
+    const bottom = () => page.locator('.term-host').evaluate((h) => Math.round(h.getBoundingClientRect().bottom));
+    /** The visual viewport on a page zoomed to twice its size and moved down, with a keyboard `kb` px tall. */
+    const zoom = async (kb: number | null) => {
+      await page.evaluate((kb) => {
+        const vv = window.visualViewport as any;
+        const now = kb === null ? {} : { scale: 2, height: (document.documentElement.clientHeight - kb) / 2, offsetTop: 120 };
+        for (const k of ['scale', 'height', 'offsetTop']) {
+          delete vv[k];
+          if (k in now) Object.defineProperty(vv, k, { value: (now as any)[k], configurable: true });
+        }
+        vv.dispatchEvent(new Event('resize'));
+      }, kb);
+      await sleep(100);
+    };
+    const before = await bottom();
+    try {
+      await zoom(0);
+      assert.equal(await bottom(), before, 'the terminal keeps its height');
+      await zoom(300);
+      assert.ok((await bottom()) <= page.viewportSize()!.height - 300, 'the terminal ends above the keyboard');
+    } finally {
+      await zoom(null);
+    }
+    assert.equal(await bottom(), before);
+  });
+
   test('the on-screen keyboard resizes the pane to the rows above it, so a full-screen program fits', async () => {
     const size = () => page.evaluate(() => {
       const { term } = (document.querySelector('.term-host') as any).briardrTerminal;

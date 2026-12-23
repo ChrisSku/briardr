@@ -9,11 +9,17 @@ let started = false;
 // the screen (a sheet's), a Home Screen app's innerHeight shrinks with the keyboard, and stays so.
 const layoutHeight = () => document.documentElement.clientHeight;
 
-/** How far the visual viewport ends above the bottom of the layout: the on-screen keyboard, or about 0. */
+/** How far the visual viewport ends above the bottom of the layout: the on-screen keyboard, or about 0.
+ *  Pinching the page makes the visual viewport smaller too, in proportion: that isn't the keyboard, and its
+ *  offset is then where the zoomed page was moved to. */
 export function viewportInset(): number {
   const vv = window.visualViewport;
-  return vv ? Math.max(0, Math.round(layoutHeight() - vv.height - vv.offsetTop)) : 0;
+  if (!vv) return 0;
+  const seen = zoomed(vv) ? vv.height * vv.scale : vv.height + vv.offsetTop;
+  return Math.max(0, Math.round(layoutHeight() - seen));
 }
+
+const zoomed = (vv: VisualViewport) => vv.scale > 1.01;
 
 /** Starts tracking the keyboard; the app does this once at startup. */
 export function trackKeyboard() {
@@ -28,7 +34,7 @@ export function trackKeyboard() {
       document.documentElement.style.setProperty('--kb', `${next}px`);
     }
     // iOS may pan the page to reveal the focused input; the layout is fixed, so undo the pan.
-    if (vv.offsetTop > 0 && document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    if (vv.offsetTop > 0 && !zoomed(vv) && document.scrollingElement) document.scrollingElement.scrollTop = 0;
     reveal();
   };
   vv.addEventListener('resize', update);
