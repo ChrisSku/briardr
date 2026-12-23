@@ -113,6 +113,15 @@ export class TerminalImages {
     this.draw();
   }
 
+  /** The address of the image shown in a cell of the screen. */
+  at(col: number, row: number): string | null {
+    const buffer = this.term.buffer.active;
+    const line = buffer.getLine(buffer.viewportY + row);
+    const run = line && placeholderRuns(line).find((r) => col >= r.x && col < r.x + r.length);
+    const image = run && this.known.get(run.id);
+    return image ? this.url(image.version) : null;
+  }
+
   dispose() {
     this.disposed = true;
     this.off.dispose();
