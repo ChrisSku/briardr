@@ -4,6 +4,7 @@
 // programs asked, so the terminal's own selection is always there, and what it selects is copied on
 // release, as in Herdr.
 import type { TerminalController } from '../../../terminal/controller.ts';
+import { selectedText } from '../../../terminal/links.ts';
 import type { Cell } from './touch.ts';
 
 /** The modifiers held, as Herdr takes them with a mouse event. */
@@ -38,7 +39,7 @@ export function mouseInput(ctl: Pick<TerminalController, 'cellAt' | 'mouse' | 't
       const up = (m: MouseEvent) => {
         if (m.button !== e.button) return;
         release(modifiers(m));
-        const sel = button === 'left' && ctl.term.getSelection();
+        const sel = button === 'left' && selectedText(ctl.term);
         if (sel) onSelected(sel);
       };
       const release = (mods: number) => {

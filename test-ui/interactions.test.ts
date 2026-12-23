@@ -1070,6 +1070,12 @@ describe('agents list, peek, banners and links', () => {
     await a.page.mouse.click(p1.x, p1.y);
     await sleep(400);
     assert.deepEqual(opened, ['https://real.example.org/target'], 'opened the hyperlink’s real destination');
+    // A drag within it selects its text instead.
+    await a.page.mouse.down();
+    await a.page.mouse.move(p1.x + 30, p1.y, { steps: 4 });
+    await a.page.mouse.up();
+    await sleep(200);
+    assert.equal(opened.length, 1, 'selecting text in a link opened it');
     // Click on the wrapped continuation of the long URL: the whole URL opens.
     const p2 = await cellOf(a.page, 'xxxx/end');
     await a.page.mouse.move(p2.x, p2.y);
@@ -1146,6 +1152,80 @@ describe('agents list, peek, banners and links', () => {
     await a.page.mouse.click(from.x, from.y);
     await sleep(200);
     assert.equal(await a.page.evaluate(() => (window as any).copied), undefined);
+  });
+
+  test('with a finger, a hold selects the word in place; dragging and its handles change it, output waits, and Copy copies it', async () => {
+    await settleShell();
+    const a = await device('iphone', 'phone-select');
+    onTestFinished(() => a.ctx.close().catch(() => {}));
+    await a.page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void ((window as any).copied = t) } });
+    });
+    await openTarget(a.page);
+    herdr('pane', 'run', ws.pane, 'clear; echo alpha bravo charlie; echo delta echo-two');
+    const bravo = await cellOf(a.page, 'alpha bravo', 8);
+    const charlie = await cellOf(a.page, 'charlie', 3);
+    await sleep(500); // the prompt after it
+    const xterm = a.page.locator('.term-screen .xterm-screen');
+    const finger = (at: { x: number; y: number }) => ({ pointerId: 5, clientX: at.x, clientY: at.y, pointerType: 'touch', isPrimary: true });
+    const selected = () => a.page.evaluate(() => (document.querySelector('.term-host') as any).briardrTerminal.term.getSelection() as string);
+    const bubble = a.page.getByRole('toolbar', { name: 'Selected text' });
+
+    await xterm.dispatchEvent('pointerdown', finger(bravo));
+    await waitUntil('the hold to select the word', async () => (await selected()) === 'bravo');
+    assert.equal(await bubble.count(), 0, 'the bubble makes way for the finger');
+    await xterm.dispatchEvent('pointermove', finger(charlie));
+    assert.equal(await selected(), 'bravo charlie', 'dragging on takes in whole words');
+    await xterm.dispatchEvent('pointerup', finger(charlie));
+    await bubble.waitFor();
+
+    // The last end's handle, dragged five characters to the left; then past the first end.
+    const { w } = await a.page.evaluate(() => (document.querySelector('.term-host') as any).briardrTerminal.cell());
+    const dragHandle = async (cells: number) => {
+      const box = (await a.page.locator('.sel-handle.is-last').boundingBox())!;
+      const from = { x: box.x + 1, y: box.y + box.height + 6 };
+      const to = { x: from.x + cells * w, y: from.y };
+      await a.page.locator('.sel-handle.is-last').dispatchEvent('pointerdown', finger(from));
+      await xterm.dispatchEvent('pointermove', finger(to));
+      await xterm.dispatchEvent('pointerup', finger(to));
+    };
+    await dragHandle(-5);
+    assert.equal(await selected(), 'bravo ch');
+    await dragHandle(-14);
+    assert.equal(await selected(), 'alpha ', 'past the other end, they change places');
+
+    // What the program prints meanwhile shows once the selection is gone.
+    herdr('pane', 'run', ws.pane, 'clear; echo later');
+    await a.page.getByText('Paused while you select').waitFor();
+    await a.page.getByRole('button', { name: 'Select line' }).click();
+    assert.equal(await selected(), 'alpha bravo charlie');
+    await bubble.getByRole('button', { name: 'Copy' }).click();
+    assert.equal(await a.page.evaluate(() => (window as any).copied), 'alpha bravo charlie');
+    await a.page.getByText('Copied').waitFor();
+    assert.equal(await bubble.count(), 0);
+    const later = await cellOf(a.page, 'later');
+
+    // A tap ends a selection, and a double tap makes one.
+    const tap = async () => {
+      await xterm.dispatchEvent('pointerdown', finger(later));
+      await xterm.dispatchEvent('pointerup', finger(later));
+    };
+    await tap();
+    assert.equal(await selected(), '');
+    await tap();
+    assert.equal(await selected(), 'later');
+    await bubble.waitFor();
+    await tap();
+    assert.equal(await selected(), '');
+    assert.equal(await bubble.count(), 0);
+
+    // The sheet has the screen's text for the device's own tools.
+    await sleep(400);
+    await tap();
+    await tap();
+    await bubble.getByRole('button', { name: 'As text…' }).click();
+    const text = await a.page.getByLabel('Screen text').inputValue();
+    assert.match(text, /^later$/m);
   });
 
   test('Select Text opens a frozen copy with the touched word selected, and sends nothing', async () => {

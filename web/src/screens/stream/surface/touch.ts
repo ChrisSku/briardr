@@ -1,6 +1,6 @@
 // A finger on the terminal: a tap, a hold or a swipe, all at the cell where it went down. A finger that
 // moves past the slop is a swipe, which scrolls a row per row crossed and is never a tap or a hold; one
-// that stays still long enough is a hold.
+// that stays still long enough is a hold, which may go on as a drag (selecting text).
 import type { TerminalController } from '../../../terminal/controller.ts';
 import { RowScroll } from './scroll.ts';
 
@@ -14,6 +14,12 @@ export interface Cell {
   row: number;
 }
 
+/** What follows the finger after a hold, in client coordinates, until it lifts. */
+export interface Drag {
+  move(x: number, y: number): void;
+  end(): void;
+}
+
 /** One finger's gesture, from down to up. */
 export class TouchGesture {
   readonly id: number;
@@ -25,6 +31,8 @@ export class TouchGesture {
   swipe = false;
   /** The timer that makes it a hold. */
   hold: ReturnType<typeof setTimeout> | null = null;
+  /** What the finger drags since the hold. */
+  drag: Drag | null = null;
   #lastY: number;
   #rows = new RowScroll();
 
@@ -57,8 +65,9 @@ export class TouchGesture {
 
 export interface TouchActions {
   tap(cell: Cell): void;
-  /** A finger held still on a cell; `at` is where on the screen, for a menu. */
-  hold(cell: Cell, at: { x: number; y: number }): void;
+  /** A finger held still on a cell; `at` is where on the screen, for a menu. Returns what it drags from
+   *  then on, if anything. */
+  hold(cell: Cell, at: { x: number; y: number }): Drag | null;
   /** Rows a swipe crossed (negative towards the top), anchored at the cell where it started. */
   scroll(rows: number, cell: Cell): void;
 }
@@ -68,34 +77,38 @@ export function touchGestures(ctl: Pick<TerminalController, 'cellAt' | 'cell'>, 
   let g: TouchGesture | null = null;
   return {
     down(e: PointerEvent) {
+      if (g?.drag) return; // another finger, while one drags
+      g?.stopHold();
       const cell = ctl.cellAt(e.clientX, e.clientY);
       const at = { x: e.clientX, y: e.clientY };
       const touch = new TouchGesture(e.pointerId, e.clientX, e.clientY, cell);
       touch.hold = setTimeout(() => {
-        const cur = g;
-        if (!cur || cur.swipe) return;
-        cur.hold = null;
-        g = null;
+        touch.hold = null;
         navigator.vibrate?.(10);
-        actions.hold(cell, at);
+        touch.drag = actions.hold(cell, at);
+        if (!touch.drag) g = null;
       }, HOLD_MS);
       g = touch;
     },
     move(e: PointerEvent) {
       const cur = g;
       if (!cur || e.pointerId !== cur.id) return;
+      if (cur.drag) return cur.drag.move(e.clientX, e.clientY);
       const rows = cur.move(e.clientX, e.clientY, ctl.cell().h);
       if (rows) actions.scroll(rows, cur.cell);
     },
     up(e: PointerEvent) {
       const cur = g;
-      g = null;
       if (!cur || e.pointerId !== cur.id) return;
+      g = null;
+      if (cur.drag) return cur.drag.end();
       cur.stopHold();
       if (!cur.swipe) actions.tap(cur.cell);
     },
-    cancel() {
-      g?.stopHold();
+    cancel(e: PointerEvent) {
+      if (!g || e.pointerId !== g.id) return;
+      g.stopHold();
+      g.drag?.end();
       g = null;
     },
   };
