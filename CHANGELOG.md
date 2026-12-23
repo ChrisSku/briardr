@@ -5,6 +5,12 @@ Notable changes to Briardr, newest first. Each version's section becomes its
 [Semantic Versioning](https://semver.org); before 1.0, a minor version can change setup or behavior, so
 read its notes before upgrading.
 
+## 0.3.37
+
+- **Tap an image in the terminal to see it full screen.** Pinch or double-tap to zoom, and swipe down to close
+  it. With a mouse, right-click the image and choose View Image. It shows the preview Claude Code sends to the
+  terminal, which is small, so a large screenshot looks soft. ([#89](https://github.com/ChrisSku/briardr/pull/89))
+
 ## 0.3.36
 
 - **Zooming the page with two fingers no longer leaves an empty bar at the bottom.** Briardr took the zoom for the
