@@ -1,5 +1,6 @@
 // Fingers, the mouse and the wheel on the terminal; the keyboard goes to xterm's own input.
-//  - A tap opens a link or an image, a hold opens the menu of the cell held, and a swipe scrolls (touch.ts).
+//  - A tap opens a link or an image, and a swipe scrolls (touch.ts). A hold or a double tap selects text
+//    (selection.svelte.ts); on a link or an image, a hold opens its menu. With text selected, a tap ends that.
 //  - The mouse is as in a real terminal, and its right button opens the menu (mouse.ts).
 //  - A wheel or trackpad scrolls, captured before xterm sees it: with no scrollback, xterm would turn the
 //    wheel into arrow keys.
@@ -13,10 +14,11 @@
 // take focus (closing it), so that mousedown stops here.
 import { toast } from '../../../store.ts';
 import type { TerminalController } from '../../../terminal/controller.ts';
-import { logicalLineAt, screenSelection } from '../../../terminal/links.ts';
+import { logicalLineAt, screenSelection, selectedText } from '../../../terminal/links.ts';
 import { openMenu, type MenuItem } from '../../../ui/kit.ts';
 import { mouseInput } from './mouse.ts';
 import { RowScroll, wheelPixels } from './scroll.ts';
+import type { TouchSelection } from './selection.svelte.ts';
 import type { SurfaceSheet } from './Sheets.svelte';
 import { touchGestures, type Cell } from './touch.ts';
 
@@ -27,14 +29,17 @@ export interface PointerOptions {
   open: (sheet: SurfaceSheet) => void;
 }
 
-const copy = (text: string, msg: string) =>
+/** The longest time between a double tap's taps, in ms. */
+const DOUBLE_TAP_MS = 300;
+
+export const copy = (text: string, msg: string) =>
   navigator.clipboard.writeText(text).then(
     () => toast(msg),
     () => toast('Copying isn’t allowed here.'),
   );
 
 /** The terminal host's pointer handlers, and `dispose` to end a mouse press when the terminal goes. */
-export function terminalPointer(ctl: TerminalController, opts: PointerOptions) {
+export function terminalPointer(ctl: TerminalController, selection: TouchSelection, opts: PointerOptions) {
   const openLink = (url: string) => ctl.opts.onLink(url);
 
   const linkMenu = (url: string): MenuItem[] => [
@@ -61,19 +66,33 @@ export function terminalPointer(ctl: TerminalController, opts: PointerOptions) {
     for (; rows; rows -= Math.sign(rows)) ctl.scroll(rows < 0 ? 'up' : 'down', cell.col, cell.row);
   };
 
+  let lastTap = { at: -Infinity, cell: { col: 0, row: 0 } };
   const touch = touchGestures(ctl, {
     tap(cell) {
+      if (selection.active) return selection.clear();
       const link = ctl.linkAt(cell.col, cell.row);
       if (link) return openLink(link);
       const image = ctl.imageAt(cell.col, cell.row);
       if (image) return viewImage(image);
+      const { at, cell: before } = lastTap;
+      lastTap = { at: performance.now(), cell };
+      if (lastTap.at - at < DOUBLE_TAP_MS && Math.abs(cell.row - before.row) <= 1 && Math.abs(cell.col - before.col) <= 3) return selection.start(before)?.end();
       if (!opts.keyBar()) ctl.focus();
     },
     hold(cell, at) {
       const link = ctl.linkAt(cell.col, cell.row);
-      openMenu(link ? linkMenu(link) : cellMenu(cell), at, link || undefined);
+      const image = ctl.imageAt(cell.col, cell.row);
+      const drag = link || image ? null : selection.start(cell);
+      if (drag) return drag;
+      const select: MenuItem = { label: 'Select Text', icon: 'clipboard', onSelect: () => selection.start(cell)?.end() };
+      openMenu(link ? [...linkMenu(link), select] : cellMenu(cell), at, link || undefined);
+      return null;
     },
-    scroll,
+    scroll(rows, cell) {
+      // The text selected stays in this terminal's own history; elsewhere other text takes its place.
+      if (!ctl.scrollsHere) selection.clear();
+      scroll(rows, cell);
+    },
   });
   const mouse = mouseInput(ctl, (sel) => copy(sel, 'Copied'));
   const wheel = new RowScroll();
@@ -105,8 +124,9 @@ export function terminalPointer(ctl: TerminalController, opts: PointerOptions) {
       },
       oncontextmenu(e: MouseEvent) {
         e.preventDefault();
+        if (lastPointer !== 'mouse') return; // Android's own hold, which touch.ts has handled
         const cell = ctl.cellAt(e.clientX, e.clientY);
-        const sel = ctl.term.getSelection();
+        const sel = selectedText(ctl.term);
         const link = ctl.linkAt(cell.col, cell.row);
         const items = link ? linkMenu(link) : cellMenu(cell);
         if (sel) items.unshift({ label: 'Copy Selection', icon: 'copy', onSelect: () => copy(sel, 'Copied') });

@@ -19,7 +19,7 @@ import type { CloseCategory, TermMessage, TermRequest } from '../protocol.ts';
 import { PROTOCOL, ReconnectingSocket } from '../socket.ts';
 import { TerminalImages } from './images.ts';
 import { applyModsToText, fromKeyEvent, type Outgoing } from './keys.ts';
-import { linkAt, registerLinkProvider } from './links.ts';
+import { linkAt, registerLinkProvider, selectedText } from './links.ts';
 import { activeMods, consumeMods } from './mods.ts';
 import { theHost, TheHost } from '../host.ts';
 import { onThemeChange } from '../theme.ts';
@@ -55,6 +55,8 @@ export interface TermStatus {
 /** Lines of a herdr-core stream's history this terminal keeps (its first paint sends 500). */
 const RAW_SCROLLBACK = 1000;
 const RESIZE_DEBOUNCE = 250;
+/** The most output kept back while text is being selected. */
+const MAX_HELD_BYTES = 4 * 1024 * 1024;
 /** The server confirms a hand back by closing the connection, at most 1.5 s after it (RELEASE_GRACE in
  *  server/src/herdr/stream.rs). */
 const RELEASE_WAIT = 2000;
@@ -87,6 +89,8 @@ export class TerminalController {
   readonly term: Terminal;
   readonly status: State<TermStatus>;
   readonly generation = state(0);
+  /** Output has come in that isn't shown yet, because text is being selected (`holdOutput`). */
+  readonly paused = state(false);
   readonly opts: ControllerOptions;
   /** Takes what's pasted into this terminal (its stream's screen reviews files and long text). Without
    *  one, as in Peek, a paste goes nowhere: never to another terminal that's open. */
@@ -107,6 +111,9 @@ export class TerminalController {
   private raw = false;
   /** The program takes the mouse, so scrolling goes to it (herdr-core says; Herdr TUI doesn't). */
   private programMouse = false;
+  /** Output that waits for the end of a selection, null while there is none. */
+  private held: Uint8Array[] | null = null;
+  private heldBytes = 0;
   private webgl: WebglAddon | null = null;
   private images: TerminalImages;
   private desired = { cols: 80, rows: 24 };
@@ -185,6 +192,8 @@ export class TerminalController {
       ta.setAttribute('aria-label', 'Terminal input');
       ta.addEventListener('paste', (e) => this.onPasteEvent(e), true);
     }
+    // ⌘C, before xterm's own handler.
+    this.term.element?.addEventListener('copy', (e) => this.onCopyEvent(e), true);
     this.resizeObs = new ResizeObserver(() => this.scheduleResize());
     this.resizeObs.observe(host);
     this.loadCache();
@@ -229,15 +238,19 @@ export class TerminalController {
     record('term_resize', { cols, rows });
   }
 
-  /** Grid position for a point in client coordinates. */
-  cellAt(clientX: number, clientY: number): { col: number; row: number } {
-    const el = this.term.element?.querySelector('.xterm-screen') as HTMLElement | null;
+  /** Where the screen's cells are, in client coordinates (scaled down while watching a larger screen). */
+  grid(): { left: number; top: number; w: number; h: number } {
+    const el = this.term.element?.querySelector('.xterm-screen');
     const r = (el || this.screen!).getBoundingClientRect();
     const { w, h } = this.cell();
-    const scaleX = el ? r.width / (this.term.cols * w) || 1 : 1;
-    const scaleY = el ? r.height / (this.term.rows * h) || 1 : 1;
-    const col = Math.max(0, Math.min(this.term.cols - 1, Math.floor((clientX - r.left) / (w * scaleX))));
-    const row = Math.max(0, Math.min(this.term.rows - 1, Math.floor((clientY - r.top) / (h * scaleY))));
+    return { left: r.left, top: r.top, w: (el && r.width / this.term.cols) || w, h: (el && r.height / this.term.rows) || h };
+  }
+
+  /** Grid position for a point in client coordinates. */
+  cellAt(clientX: number, clientY: number): { col: number; row: number } {
+    const { left, top, w, h } = this.grid();
+    const col = Math.max(0, Math.min(this.term.cols - 1, Math.floor((clientX - left) / w)));
+    const row = Math.max(0, Math.min(this.term.rows - 1, Math.floor((clientY - top) / h)));
     return { col, row };
   }
 
@@ -296,6 +309,7 @@ export class TerminalController {
   /** Attach (or re-attach). takeover=true only after the user confirmed Take Over. */
   connect(mode: 'control' | 'observe' = this.wantMode, takeover = false) {
     if (this.disposed) return;
+    this.endSelection();
     this.wantMode = mode;
     this.generation.value++;
     const { cols, rows } = this.fit();
@@ -417,6 +431,7 @@ export class TerminalController {
   suspend(reason: string, save = true) {
     if (this.status.value.ownership === 'controlling') this.send({ t: 'release' });
     record('term_suspend', { reason });
+    this.endSelection();
     if (save) this.saveNow();
     this.generation.value++;
     this.socket.close();
@@ -450,8 +465,35 @@ export class TerminalController {
     setTimeout(free, 1000); // no animation frames while the page is hidden
   }
 
+  /** Keeps the screen as it is until `releaseOutput`, so text doesn't move while it's being selected. */
+  holdOutput() {
+    this.held ??= [];
+  }
+
+  /** Shows the output held back, in order. */
+  releaseOutput() {
+    const held = this.held;
+    this.held = null;
+    this.heldBytes = 0;
+    this.paused.value = false;
+    for (const buf of held ?? []) this.show(buf);
+  }
+
+  private endSelection() {
+    if (this.term.hasSelection()) this.term.clearSelection();
+    this.releaseOutput();
+  }
+
   private onFrame(buf: Uint8Array) {
     if (buf[0] !== 1 || buf.length < 10) return;
+    if (!this.held) return this.show(buf);
+    this.held.push(buf);
+    this.heldBytes += buf.length;
+    this.paused.value = true;
+    if (this.heldBytes > MAX_HELD_BYTES) this.endSelection();
+  }
+
+  private show(buf: Uint8Array) {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const width = dv.getUint16(6);
     const height = dv.getUint16(8);
@@ -481,6 +523,7 @@ export class TerminalController {
       this.opts.onNotice(this.status.value.ownership === 'watching' ? 'You’re watching. Take control to type.' : `Not sent — not connected to ${theHost()}.`);
       return false;
     }
+    this.endSelection();
     this.followOutput();
     return this.send({ t: 'input', id: ++this.inputId, ...out });
   }
@@ -495,6 +538,7 @@ export class TerminalController {
       this.opts.onNotice('Not inserted — you aren’t controlling this stream.');
       return false;
     }
+    this.endSelection();
     this.followOutput();
     return this.send({ t: 'input', id: ++this.inputId, paste: { text, bracketed } });
   }
@@ -509,12 +553,17 @@ export class TerminalController {
     if (this.raw && this.canInput) this.send({ t: 'reply', data });
   }
 
+  /** Scrolling moves through this terminal's own history, not the program or Herdr's. */
+  get scrollsHere(): boolean {
+    return this.raw && !this.programMouse && this.term.buffer.active.type === 'normal';
+  }
+
   /**
    * One scroll-wheel event per row crossed, anchored at the gesture's starting cell. A herdr-core
    * stream's history is this terminal's own, so it scrolls here unless the program takes the scroll.
    */
   scroll(direction: 'up' | 'down', col: number, row: number): boolean {
-    if (this.raw && !this.programMouse && this.term.buffer.active.type === 'normal') {
+    if (this.scrollsHere) {
       this.term.scrollLines(direction === 'up' ? -1 : 1);
       return true;
     }
@@ -555,6 +604,13 @@ export class TerminalController {
     this.input(out);
     consumeMods();
     return false;
+  }
+
+  private onCopyEvent(e: ClipboardEvent) {
+    if (!e.clipboardData || !this.term.hasSelection()) return;
+    e.clipboardData.setData('text/plain', selectedText(this.term));
+    e.preventDefault();
+    e.stopPropagation();
   }
 
   private onPasteEvent(e: ClipboardEvent) {

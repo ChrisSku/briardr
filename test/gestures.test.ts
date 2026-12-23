@@ -1,9 +1,11 @@
 // Fingers, the mouse and the wheel on the terminal: a finger is a tap until it moves past the slop, then
 // a swipe; swipes and wheels scroll one row per row crossed, the rest of a row carrying over; and the
-// mouse's buttons and modifiers are what Herdr gets with a mouse event.
+// mouse's buttons and modifiers are what Herdr gets with a mouse event. Text selected with a finger grows
+// from the word held, and its ends are between two characters.
 import assert from 'node:assert/strict';
 import { test } from 'bun:test';
 import { modifiers, pressedButton } from '../web/src/screens/stream/surface/mouse.ts';
+import { endAt, spanning } from '../web/src/screens/stream/surface/selection.svelte.ts';
 import { RowScroll, wheelPixels } from '../web/src/screens/stream/surface/scroll.ts';
 import { SWIPE_SLOP, TouchGesture } from '../web/src/screens/stream/surface/touch.ts';
 
@@ -63,4 +65,19 @@ test('the modifiers held go with a mouse event as Shift 1, Control 2 and Option 
   assert.equal(held(false, true, false), 2);
   assert.equal(held(false, false, true), 4);
   assert.equal(held(true, true, true), 7);
+});
+
+test('a selection grows by whole words from the one held, either way, and shrinks back to it', () => {
+  const held = { start: 20, end: 25 };
+  assert.deepEqual(spanning(held, { start: 30, end: 34 }), { fixed: 20, moving: 34 });
+  assert.deepEqual(spanning(held, { start: 8, end: 12 }), { fixed: 25, moving: 8 });
+  assert.deepEqual(spanning(held, held), { fixed: 20, moving: 25 });
+});
+
+test('an end is at the nearest edge between two characters, and stays on the screen', () => {
+  assert.equal(endAt(3.4, 2.9, 10, 5), 23);
+  assert.equal(endAt(3.6, 2.1, 10, 5), 24);
+  assert.equal(endAt(12, 1.5, 10, 5), 20, 'after a row’s last character');
+  assert.equal(endAt(-2, -3, 10, 5), 0);
+  assert.equal(endAt(4, 9, 10, 5), 44, 'below the last row, in it');
 });

@@ -4,25 +4,37 @@
 import assert from 'node:assert/strict';
 import { test } from 'bun:test';
 import type { ILink, ILinkProvider, Terminal } from '@xterm/xterm';
-import { continues, isLocalhostUrl, isWebUrl, linkAt, linksInLogicalLine, logicalLineAt, registerLinkProvider, screenSelection, wordAround } from '../web/src/terminal/links.ts';
+import { continues, isLocalhostUrl, isWebUrl, lineRange, linkAt, linksInLogicalLine, logicalLineAt, registerLinkProvider, screenSelection, selectedText, wordAround, wordRange } from '../web/src/terminal/links.ts';
+
+/** A row's cells, as xterm has them: an emoji or a CJK character takes two, the second without characters. */
+function line(text: string, cols: number, isWrapped = false) {
+  const cells = Array.from(text).flatMap((c) => (/\p{Emoji_Presentation}|\p{Script=Han}/u.test(c) ? [[c, 2], ['', 0]] : [[c, 1]])) as [string, number][];
+  while (cells.length < cols) cells.push(['', 1]);
+  return {
+    isWrapped,
+    translateToString(trimRight: boolean, start = 0, end = cols) {
+      const s = cells.slice(start, end).map(([c, w]) => c || (w ? ' ' : '')).join('');
+      return trimRight ? s.trimEnd() : s;
+    },
+    getCell: (x: number) => cells[x] && { getChars: () => cells[x][0], getWidth: () => cells[x][1] },
+  };
+}
 
 /** A terminal `cols` wide showing `rows`; the rows in `wrapped` have xterm's wrap flag. */
 function screen(cols: number, rows: string[], wrapped: number[] = []) {
-  const lines = rows.map((text, r) => ({
-    isWrapped: wrapped.includes(r),
-    translateToString: (_trimRight: boolean, start = 0, end = cols) => text.padEnd(cols).slice(start, end),
-    getCell: () => undefined,
-  }));
+  const lines = rows.map((text, r) => line(text, cols, wrapped.includes(r)));
   let provider: ILinkProvider | undefined;
+  let selected = false;
   const term = {
     cols,
     buffer: { active: { getLine: (r: number) => lines[r] } },
+    hasSelection: () => selected,
     registerLinkProvider(p: ILinkProvider) {
       provider = p;
       return { dispose() {} };
     },
   } as unknown as Terminal;
-  return { term, provider: () => provider! };
+  return { term, provider: () => provider!, select: (on: boolean) => (selected = on) };
 }
 
 // One URL over three full rows, ten columns wide, between two rows of other text.
@@ -50,16 +62,16 @@ test('a logical line joins the rows around any of its rows', () => {
   assert.deepEqual(logicalLineAt(term, 0).rows, [0]);
 });
 
+const urls = (text: string) => linksInLogicalLine(logicalLineAt(screen(200, [text]).term, 0)).map((k) => k.url);
+
 test('links in a logical line, with their cells; trailing punctuation and the brackets around a link stay out', () => {
-  const l = { text: 'see https://example.com/a. (http://localhost:5173/x) "https://e.org/q?a=1"', rows: [0], cols: 200, firstRow: 0 };
-  assert.deepEqual(linksInLogicalLine(l).map((k) => k.url), ['https://example.com/a', 'http://localhost:5173/x', 'https://e.org/q?a=1']);
-  assert.deepEqual(linksInLogicalLine({ ...l, text: 'ftp://example.com mailto:a@b.c example.com' }), []);
+  assert.deepEqual(urls('see https://example.com/a. (http://localhost:5173/x) "https://e.org/q?a=1"'), ['https://example.com/a', 'http://localhost:5173/x', 'https://e.org/q?a=1']);
+  assert.deepEqual(urls('ftp://example.com mailto:a@b.c example.com'), []);
   const [k] = linksInLogicalLine(logicalLineAt(wrappedUrl().term, 2));
   assert.deepEqual(k, { url: URL, start: { x: 3, y: 1 }, end: { x: 6, y: 3 } });
 });
 
 test('a link keeps a closing bracket that closes one opened in it, and ends before one that closes the text around it', () => {
-  const urls = (text: string) => linksInLogicalLine({ text, rows: [0], cols: 200, firstRow: 0 }).map((k) => k.url);
   const rust = 'https://en.wikipedia.org/wiki/Rust_(programming_language)';
   assert.deepEqual(urls(rust), [rust]);
   assert.deepEqual(urls(`(see ${rust})`), [rust]);
@@ -86,7 +98,7 @@ test('a link is found from any of its cells, on any of its rows', () => {
 });
 
 test('the link provider gives xterm each row’s part of a link, in its 1-based cells', () => {
-  const { term, provider } = wrappedUrl();
+  const { term, provider, select } = wrappedUrl();
   const opened: string[] = [];
   registerLinkProvider(term, (url) => opened.push(url));
   const linksOn = (y: number) => {
@@ -99,6 +111,42 @@ test('the link provider gives xterm each row’s part of a link, in its 1-based 
   assert.equal(linksOn(5), undefined);
   linksOn(3)![0].activate({} as MouseEvent, URL);
   assert.deepEqual(opened, [URL]);
+  select(true);
+  linksOn(3)![0].activate({} as MouseEvent, URL);
+  assert.deepEqual(opened, [URL], 'a drag that selected text in the link doesn’t open it');
+});
+
+test('a link after wide characters is at its own cells', () => {
+  const { term, provider } = screen(40, ['✅ 完了 https://e.org/a ok']);
+  assert.equal(linkAt(term, 7, 0), null, 'the space before it');
+  assert.equal(linkAt(term, 8, 0), 'https://e.org/a');
+  assert.equal(linkAt(term, 22, 0), 'https://e.org/a', 'its last cell');
+  assert.equal(linkAt(term, 23, 0), null);
+  registerLinkProvider(term, () => {});
+  provider().provideLinks(1, (links) => assert.deepEqual(links?.map((k) => k.range), [{ start: { x: 9, y: 1 }, end: { x: 23, y: 1 } }]));
+});
+
+test('the word at a cell, as cells of the buffer: over wrapped rows, after wide characters, or the nearest one', () => {
+  const { term } = screen(10, ['ls ✅ done', '', 'go abcdefg', 'hij (x)', '   ab', '│ word │']);
+  const at = (row: number, col: number) => {
+    const r = wordRange(term, col, row);
+    return r && [r.start, r.end];
+  };
+  assert.deepEqual(at(0, 7), [6, 10]);
+  assert.deepEqual([at(0, 3), at(0, 4)], [[3, 5], [3, 5]], 'either half of a wide character');
+  assert.equal(at(1, 4), null, 'a blank row');
+  assert.deepEqual([at(2, 5), at(3, 1)], [[23, 33], [23, 33]], 'a word over two rows, from either');
+  assert.deepEqual(at(3, 9), [35, 36], 'after the text, its last word');
+  assert.deepEqual(at(3, 4), [34, 35], 'a bracket before a word is no part of it');
+  assert.deepEqual(at(4, 0), [43, 45], 'before the text');
+  assert.deepEqual(at(5, 3), [52, 56], 'without the box around it');
+});
+
+test('the line at a row: its text over the rows it wraps onto, without the space around it', () => {
+  const { term } = screen(10, ['  go abcde', 'fgh ok', '']);
+  assert.deepEqual(lineRange(term, 1), { start: 2, end: 16 });
+  assert.deepEqual(lineRange(term, 0), lineRange(term, 1));
+  assert.equal(lineRange(term, 2), null);
 });
 
 test('a link that ends at the last column ends there, not at the start of the next row', () => {
@@ -138,12 +186,19 @@ test('the word around a character: a whole URL, or text between spaces, quotes a
   assert.equal(pick('a  b', 2), '', 'between two spaces');
 });
 
+test('selected text comes without the spaces that fill its rows', () => {
+  const text = (s: string) => selectedText({ getSelection: () => s });
+  assert.equal(text('  one   \ntwo\n    \nthree '), '  one\ntwo\n\nthree');
+  assert.equal(text('   '), '   ', 'spaces selected alone');
+});
+
 test('Select Text copies the visible rows, without trailing spaces, and selects the word at the cell touched', () => {
   // Scrolled back by one row: the history's first row isn't on the screen.
   const history = ['old', '$ echo alpha bravo   ', 'alpha bravo', '$ open https://example.com/x   '];
   const term = {
+    cols: 40,
     rows: 3,
-    buffer: { active: { viewportY: 1, getLine: (r: number) => history[r] !== undefined && { translateToString: (trimRight: boolean) => (trimRight ? history[r].trimEnd() : history[r]) } } },
+    buffer: { active: { viewportY: 1, getLine: (r: number) => history[r] !== undefined && line(history[r], 40) } },
   } as unknown as Terminal;
   const pick = (row: number, col: number) => {
     const { text, start, end } = screenSelection(term, row, col);

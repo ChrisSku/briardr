@@ -34,6 +34,12 @@ the terminal opens a link or does nothing, and a swipe scrolls, so you can scrol
 keyboard is up. Where a hardware keyboard hides the key bar (on an iPad), a tap puts the focus in the
 terminal.
 
+To select text there, hold it (or tap it twice): that selects the word, and dragging on takes in more.
+The handles at both ends change the selection, and the bubble over it copies it, takes in the whole line
+or everything, or opens the screen's text in a sheet (**As text…**) for the device's own text tools. The
+terminal's output waits while text is selected, so nothing moves under your finger, and shows when you
+copy, tap elsewhere or type. Holding a link offers to open or copy it, or to select from there.
+
 To write more than a few words, choose **Compose…** from the key bar's + menu. It is a text field of
 the device, with its autocorrection, editing and the keyboard's dictation, also with a Linux host.
 **Insert** puts the message into the terminal as one paste; Briardr never presses Enter for you. A

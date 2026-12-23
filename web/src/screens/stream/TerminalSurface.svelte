@@ -6,7 +6,7 @@
   fit. Until the new size arrives, the screen stays aligned to the bottom, keeping the input in view.
   If the Mac's screen is shorter than the view (watching), it's aligned to the bottom too.
   Its parts are in surface/: fingers, the mouse and the wheel (pointer.ts), files dropped on it
-  (drop.svelte.ts), dictation (dictation.svelte.ts), who has control (OwnershipBanner.svelte), and the
+  (drop.svelte.ts), text selected with a finger (selection.svelte.ts, SelectionBubble.svelte), dictation (dictation.svelte.ts), who has control (OwnershipBanner.svelte), and the
   sheets over it (Sheets.svelte), most opened from the + menu or a paste (insert-menu.ts).
 -->
 <script lang="ts">
@@ -15,6 +15,7 @@
   import { hardwareKeyboard } from '../../store.ts';
   import { appOf } from '../../terminal/barkeys.ts';
   import type { TerminalController } from '../../terminal/controller.ts';
+  import { screenSelection } from '../../terminal/links.ts';
   import type { Outgoing } from '../../terminal/keys.ts';
   import type { Stream } from '../../types.ts';
   import KeyBar from './keybar/KeyBar.svelte';
@@ -22,7 +23,9 @@
   import { FileDrop } from './surface/drop.svelte.ts';
   import { insertMenu, pasted } from './surface/insert-menu.ts';
   import OwnershipBanner from './surface/OwnershipBanner.svelte';
-  import { terminalPointer } from './surface/pointer.ts';
+  import { copy, terminalPointer } from './surface/pointer.ts';
+  import { TouchSelection } from './surface/selection.svelte.ts';
+  import SelectionBubble from './surface/SelectionBubble.svelte';
   import Sheets, { type SurfaceSheet } from './surface/Sheets.svelte';
 
   interface Props {
@@ -33,7 +36,7 @@
   }
   let { ctl, stream, visible, compact }: Props = $props();
 
-  let host: HTMLDivElement;
+  let host = $state<HTMLDivElement>()!;
   let screen: HTMLDivElement;
   let shift: HTMLDivElement;
   let wrap: HTMLDivElement | undefined = $state();
@@ -53,7 +56,9 @@
 
   // The controller is this stream's for the surface's whole life (StreamScreen is keyed by stream).
   // svelte-ignore state_referenced_locally
-  const pointer = terminalPointer(ctl, { keyBar: () => showKeyBar, open });
+  const selection = new TouchSelection(ctl);
+  // svelte-ignore state_referenced_locally
+  const pointer = terminalPointer(ctl, selection, { keyBar: () => showKeyBar, open });
   // svelte-ignore state_referenced_locally
   const drop = new FileDrop(ctl, () => stream, (items) => open({ k: 'upload', items }));
   // svelte-ignore state_referenced_locally
@@ -78,6 +83,7 @@
       ctl.onPaste = null;
       window.removeEventListener('keydown', onKey, true);
       pointer.dispose();
+      selection.dispose();
       dictation.dispose();
     };
   });
@@ -91,6 +97,16 @@
     shift.style.transform = scale < 1 ? `scale(${scale})` : '';
   });
 
+  function copySelected() {
+    void copy(selection.text, 'Copied');
+    selection.clear();
+  }
+  function selectedAsText() {
+    const { row, col } = selection.cell;
+    open({ k: 'select', ...screenSelection(ctl.term, row, col) });
+    selection.clear();
+  }
+
   const isLive = $derived(controlling || st.ownership === 'watching');
   const showKeyBar = $derived(!hardwareKeyboard.value || compact);
 </script>
@@ -103,7 +119,10 @@
     </div>
     {#if !isLive && (st.cachedAt || st.liveAt) && st.ownership !== 'connecting'}
       <div class="stale-tag" role="status">Last seen screen · not live</div>
+    {:else if ctl.paused.value}
+      <div class="stale-tag" role="status">Paused while you select</div>
     {/if}
+    {#if selection.active}<SelectionBubble {selection} {host} onCopy={copySelected} onSheet={selectedAsText} />{/if}
   </div>
   <OwnershipBanner {ctl} {visible} />
   {#if showKeyBar}
